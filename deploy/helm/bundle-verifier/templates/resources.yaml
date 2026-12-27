@@ -55,7 +55,7 @@ spec:
             - /receipt/verification-receipt.json
           env:
             - name: TMPDIR
-              value: /receipt/tmp
+              value: /receipt
           resources:
 {{ toYaml .Values.resources | indent 12 }}
           securityContext:
