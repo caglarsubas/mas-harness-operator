@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -163,14 +164,14 @@ func (verifier Verifier) Verify(ctx context.Context, root string, verificationTi
 	if err != nil {
 		return Receipt{}, err
 	}
-	rootSignature, err := regularBytes(base, "release-manifest.sigstore.json")
+	rootSignature, err := signatureBundleBytes(base, "release-manifest.sigstore.json")
 	if err != nil {
 		return Receipt{}, err
 	}
 	if stringValue(manifest, "schemaVersion") != "harness.planeon.ai/release-signing-manifest/v1alpha1" || stringValue(manifest, "state") != "AWAITING_SIGNATURE" || sha(manifestBytes) != stringValue(signed, "rootManifestDigest") || sha(rootSignature) != stringValue(signed, "rootSignatureBundleDigest") || stringValue(manifest, "bundleLockDigest") != lockDigest || stringValue(manifest, "evidenceDigest") != evidenceDigest || stringValue(manifest, "signingKeyId") != keyID || stringValue(manifest, "trustBundleDigest") != stringValue(trust, "trustBundleDigest") || stringValue(manifest, "verificationTime") != verificationTime || stringValue(manifest, "profileId") != stringValue(lock, "profileId") {
 		return Receipt{}, refuse("RELEASE_MANIFEST_INVALID")
 	}
-	if err := verifySignature(ctx, base, releaseKey.PublicKeyFile, "release-manifest.sigstore.json", "release-manifest.json"); err != nil {
+	if err := verifySignature(ctx, manifestBytes, rootSignature, releaseKey.PublicKey); err != nil {
 		return Receipt{}, err
 	}
 
@@ -178,11 +179,10 @@ func (verifier Verifier) Verify(ctx context.Context, root string, verificationTi
 	if err != nil {
 		return Receipt{}, err
 	}
-	approvalSignature, err := regularBytes(base, "approval.sigstore.json")
+	approvalSignature, err := signatureBundleBytes(base, "approval.sigstore.json")
 	if err != nil {
 		return Receipt{}, err
 	}
-	_ = approvalSignature
 	approvalKeyID := stringValue(approval, "approvalKeyId")
 	approvalKey, ok := keys[approvalKeyID]
 	if !ok || !contains(approvalKey.Roles, "RELEASE_APPROVAL") || selfDigest(approval, "approvalDigest") != stringValue(approval, "approvalDigest") || sha(approvalBytes) != stringValue(signed, "approvalDigest") || stringValue(manifest, "approvalDigest") != sha(approvalBytes) || stringValue(approval, "bundleLockDigest") != lockDigest || stringValue(approval, "evidenceDigest") != evidenceDigest || stringValue(approval, "profileId") != stringValue(lock, "profileId") || stringValue(approval, "organizationId") != stringValue(manifest, "organizationId") || stringValue(approval, "trustBundleDigest") != stringValue(trust, "trustBundleDigest") || !stringListContains(approval["authorizedReleaseKeyIds"], keyID) {
@@ -191,7 +191,7 @@ func (verifier Verifier) Verify(ctx context.Context, root string, verificationTi
 	if !insideWindow(approval, when) {
 		return Receipt{}, refuse("RELEASE_APPROVAL_EXPIRED")
 	}
-	if err := verifySignature(ctx, base, approvalKey.PublicKeyFile, "approval.sigstore.json", "approval.json"); err != nil {
+	if err := verifySignature(ctx, approvalBytes, approvalSignature, approvalKey.PublicKey); err != nil {
 		return Receipt{}, err
 	}
 
@@ -204,6 +204,8 @@ func (verifier Verifier) Verify(ctx context.Context, root string, verificationTi
 	for keyFile := range keyFiles {
 		expectedFiles[keyFile] = struct{}{}
 	}
+	componentPlatforms := make([]string, 0, len(componentRecords))
+	componentModules := make([]string, 0, len(componentRecords))
 	for _, record := range componentRecords {
 		if !exactKeys(record, []string{"artifactDigest", "payloadDigest", "signatureBundleDigest"}) {
 			return Receipt{}, refuse("COMPONENT_SET_INVALID")
@@ -223,7 +225,7 @@ func (verifier Verifier) Verify(ctx context.Context, root string, verificationTi
 		if err != nil {
 			return Receipt{}, err
 		}
-		signatureBytes, err := regularBytes(base, signatureName)
+		signatureBytes, err := signatureBundleBytes(base, signatureName)
 		if err != nil {
 			return Receipt{}, err
 		}
@@ -233,9 +235,11 @@ func (verifier Verifier) Verify(ctx context.Context, root string, verificationTi
 		if !componentPayloadMatches(lock, evidence, payload) {
 			return Receipt{}, refuse("COMPONENT_SUBJECT_MISMATCH")
 		}
-		if err := verifySignature(ctx, base, releaseKey.PublicKeyFile, signatureName, payloadName); err != nil {
+		if err := verifySignature(ctx, payloadBytes, signatureBytes, releaseKey.PublicKey); err != nil {
 			return Receipt{}, err
 		}
+		componentPlatforms = append(componentPlatforms, stringValue(payload, "platform"))
+		componentModules = append(componentModules, stringValue(payload, "moduleId"))
 		expectedFiles[payloadName] = struct{}{}
 		expectedFiles[signatureName] = struct{}{}
 	}
@@ -251,21 +255,16 @@ func (verifier Verifier) Verify(ctx context.Context, root string, verificationTi
 	if !ok || len(platforms) != 1 || platforms[0] != expectedPlatform || !modulesOK || !equalStrings(selectedModules, request.SelectedModules) {
 		return Receipt{}, refuse("PLATFORM_CLOSURE_INVALID")
 	}
-	componentModules := make([]string, 0, len(componentRecords))
-	for _, record := range componentRecords {
-		artifact := stringValue(record, "artifactDigest")
-		payloadName := "components/" + strings.TrimPrefix(artifact, "sha256:") + ".json"
-		payload, _, payloadErr := readObject(base, payloadName, []string{"artifactDigest", "bundleLockDigest", "kind", "license", "moduleId", "platform", "schemaVersion", "sbomDigest", "vulnerabilities"})
-		if payloadErr != nil || stringValue(payload, "platform") != expectedPlatform {
+	for _, platform := range componentPlatforms {
+		if platform != expectedPlatform {
 			return Receipt{}, refuse("PLATFORM_CLOSURE_INVALID")
 		}
-		componentModules = append(componentModules, stringValue(payload, "moduleId"))
 	}
 	sort.Strings(componentModules)
 	if !equalStrings(componentModules, request.SelectedModules) || !unique(componentModules) {
 		return Receipt{}, refuse("MODULE_CLOSURE_INVALID")
 	}
-	verifierPayload := map[string]any{"cosignSha256": "sha256:" + CosignSHA256, "minimumTrustSequence": minimum, "schemaVersion": "harness.planeon.ai/bundle-verifier/v1alpha1"}
+	verifierPayload := map[string]any{"cosignSha256": "sha256:" + CosignSHA256, "minimumTrustSequence": minimum, "schemaVersion": "harness.planeon.ai/bundle-verifier/v1alpha2"}
 	return Receipt{
 		SchemaVersion: "harness.planeon.ai/bundle-verification-receipt/v1alpha1", State: "VERIFIED",
 		ReleaseDigest: stringValue(signed, "releaseDigest"), BundleLockDigest: lockDigest,
@@ -279,8 +278,8 @@ func (verifier Verifier) Verify(ctx context.Context, root string, verificationTi
 }
 
 type trustKey struct {
-	Roles         []string
-	PublicKeyFile string
+	Roles     []string
+	PublicKey []byte
 }
 
 func validateTrust(base string, trust map[string]any, when time.Time) (map[string]trustKey, map[string]struct{}, error) {
@@ -308,7 +307,7 @@ func validateTrust(base string, trust map[string]any, when time.Time) (map[strin
 		if err != nil || sha(publicBytes) != stringValue(record, "publicKeyDigest") {
 			return nil, nil, refuse("TRUST_PUBLIC_KEY_INVALID")
 		}
-		keys[id], files[file] = trustKey{Roles: roles, PublicKeyFile: file}, struct{}{}
+		keys[id], files[file] = trustKey{Roles: roles, PublicKey: publicBytes}, struct{}{}
 	}
 	revocations, ok := objectList(trust["revocations"])
 	if !ok {
@@ -566,17 +565,25 @@ func exactDirectory(path string) (string, error) {
 	return resolved, nil
 }
 
-func regularBytes(base, relative string) ([]byte, error) {
+func regularPath(base, relative string) (string, error) {
 	if relative == "" || filepath.IsAbs(relative) || strings.Contains(relative, "\\") || strings.Contains(relative, "..") {
-		return nil, refuse("BUNDLE_PATH_INVALID")
+		return "", refuse("BUNDLE_PATH_INVALID")
 	}
 	path := filepath.Join(base, filepath.FromSlash(relative))
 	if !strings.HasPrefix(path, base+string(filepath.Separator)) {
-		return nil, refuse("BUNDLE_PATH_INVALID")
+		return "", refuse("BUNDLE_PATH_INVALID")
 	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || hardLinked(info) {
-		return nil, refuse("BUNDLE_FILE_INVALID")
+		return "", refuse("BUNDLE_FILE_INVALID")
+	}
+	return path, nil
+}
+
+func regularBytes(base, relative string) ([]byte, error) {
+	path, err := regularPath(base, relative)
+	if err != nil {
+		return nil, err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -603,25 +610,75 @@ func readObject(base, relative string, keys []string) (map[string]any, []byte, e
 	return value, data, nil
 }
 
-func verifySignature(ctx context.Context, base, publicKey, bundle, payload string) error {
-	cosign, err := os.ReadFile(CosignPath)
-	cosignDigest := sha256.Sum256(cosign)
-	if err != nil || hex.EncodeToString(cosignDigest[:]) != CosignSHA256 {
-		return refuse("COSIGN_BINARY_INVALID")
+// startCosign is the real start of the process. Only tests put another value here.
+var startCosign = (*exec.Cmd).CombinedOutput
+
+// verifySignature takes the bytes its caller has judged and gives Cosign private copies of them, so a file that
+// changes in the bundle after it was read cannot reach Cosign.
+func verifySignature(ctx context.Context, payload, bundle, publicKey []byte) error {
+	return verifySignatureWith(ctx, CosignSHA256, payload, bundle, publicKey)
+}
+
+// verifySignatureWith names the digest Cosign must have, so a test can show that another program is never started.
+func verifySignatureWith(ctx context.Context, cosignDigest string, payload, bundle, publicKey []byte) (result error) {
+	if err := checkSignatureBundle(bundle, payload); err != nil {
+		return err
 	}
-	home, err := os.MkdirTemp("", "op002-cosign-")
+	if err := checkCosign(CosignPath, cosignDigest); err != nil {
+		return err
+	}
+	private, err := os.MkdirTemp("", "op002-cosign-")
 	if err != nil {
 		return refuse("COSIGN_TEMP_UNAVAILABLE")
 	}
-	defer os.RemoveAll(home)
-	command := exec.CommandContext(ctx, CosignPath, "verify-blob", "--offline", "--insecure-ignore-tlog", "--key", filepath.Join(base, publicKey), "--bundle", filepath.Join(base, bundle), filepath.Join(base, payload))
+	// A folder that stays is a refusal too; a refusal that came first keeps its own code.
+	defer func() {
+		if err := os.RemoveAll(private); err != nil && result == nil {
+			result = refuse("COSIGN_TEMP_UNAVAILABLE")
+		}
+	}()
+	home, in := filepath.Join(private, "home"), filepath.Join(private, "in")
+	for _, folder := range []string{home, in} {
+		if err := os.Mkdir(folder, 0o700); err != nil {
+			return refuse("COSIGN_TEMP_UNAVAILABLE")
+		}
+	}
+	payloadPath, bundlePath, keyPath := filepath.Join(in, "payload"), filepath.Join(in, "bundle"), filepath.Join(in, "key")
+	for path, data := range map[string][]byte{payloadPath: payload, bundlePath: bundle, keyPath: publicKey} {
+		if err := writePrivate(path, data); err != nil {
+			return refuse("COSIGN_TEMP_UNAVAILABLE")
+		}
+	}
+	command := exec.CommandContext(ctx, CosignPath, "verify-blob", "--offline", "--insecure-ignore-tlog", "--key", keyPath, "--bundle", bundlePath, payloadPath)
 	command.Env = []string{"HOME=" + home, "PATH=/opt/planeon/bin:/usr/bin:/bin"}
 	command.Stdin = nil
-	if output, err := command.CombinedOutput(); err != nil {
-		_ = output
+	if _, err := startCosign(command); err != nil {
 		return refuse("SIGNATURE_INVALID")
 	}
 	return nil
+}
+
+// checkCosign computes the program's digest in small blocks, so the verifier never holds the whole program in memory.
+func checkCosign(path, want string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return refuse("COSIGN_BINARY_INVALID")
+	}
+	defer file.Close()
+	digest := sha256.New()
+	if _, err := io.Copy(digest, file); err != nil || hex.EncodeToString(digest.Sum(nil)) != want {
+		return refuse("COSIGN_BINARY_INVALID")
+	}
+	return nil
+}
+
+func writePrivate(path string, data []byte) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(data)
+	return errors.Join(err, file.Close())
 }
 
 func exactTime(value string) (time.Time, error) {
