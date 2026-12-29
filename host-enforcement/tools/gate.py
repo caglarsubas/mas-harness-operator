@@ -369,7 +369,8 @@ BUILD_SCRIPTS = {"libc", "ring", "rustls"}
 # (BROKER_PROGRAMS) and the WORKER programs held for HE-005C, 67. HE-005B (DESIGN-HE005 revision 5 section 4, HE-005B;
 # MON-HE005B-PLAN): edge record v12's two rows 80 and 81 (harness-onion MET-REPAIR-014's broker handoff inputs at
 # providerCommit 8f3cc3a8, BYTE_IDENTICAL, REGISTERED_BEFORE_USE, consumer HE-005B), the I02/I03 channel schema, which
-# crates/broker/src/i02.rs embeds, and its vectors, read by the tests only, 69.
+# crates/broker/src/i02.rs embeds, and its vectors, read by the tests only, 69. HE-003A4: edge record v15's two rows, I05
+# v5's README and vectors (harness-onion MET-035, BYTE_IDENTICAL, REGISTERED_BEFORE_USE), read by the tests only, 71.
 CONTRACTS = {
     "contracts/i05-v1/README.md": "dc9aa22017b2cdf71f886fb7890aff3f6e7095b9afc25bd37645cb0dee23b498",
     "contracts/i05-v2/README.md": "1cb07cef90b0881c42370d8bbaeea08c6abc48478bed3939286b651601d2cca3",
@@ -380,6 +381,8 @@ CONTRACTS = {
     "contracts/i05-v3-supplement/vectors.json": "1c00bdb3ea112af6098a09158cce3e4a7a6098c9670f490ead4ca65d8bdbb5ac",
     "contracts/i05-v4/README.md": "b0af1f8784c7e9bcdd3793a1002d1000e222a13e5a7613b50b04ce5a116ed04d",
     "contracts/i05-v4/vectors.json": "f314610f7ee3feb08533cb535f0a4c19fc991384b852b99a50a1646b0739b1e9",
+    "contracts/i05-v5/README.md": "1c301d53ae03734e2a9b1023ddc7c156f530515bbc49482dccb56da19458dfb6",
+    "contracts/i05-v5/vectors.json": "5ef9725e6331ffeae69dce5b20a57c8d7aba3425d37ee55aa5a6fa00cd910e52",
     "contracts/i07-v1/README.md": "9e5cb3d1023bc12b9e2643ae42dde5a87640cf04fc8ac1aa88350c65b12ba2dc",
     "contracts/i07-v2/README.md": "cde20d7fee8661cd9314350849870fe5b0838b7914a60237d0eeb1f5dca39d39",
     "contracts/i07-v3/README.md": "a8c51a725b99d84351aba7a326196e7078c239ba4e28d3eaec1cf09fb3dca43d",
@@ -1220,7 +1223,7 @@ OBSERVATION_IMPLS = {
 OBSERVATION_TRAITS = re.compile(r"\b(?:WorkerObserver|KernelReads)\b")
 IMPL_WORD = re.compile(r"\bimpl\b")
 HEADER_TOKEN = re.compile(r"[A-Za-z_]\w*|'\w+|\S")
-FAKE_NAMES = re.compile(r"\b(?:fake_kernel|FakeKernel|convert_v3_config)\b")
+FAKE_NAMES = re.compile(r"\b(?:fake_kernel|FakeKernel|convert_v[34]_config)\b")
 FAKE_MOD = re.compile(r"\bpub\s+mod\s+fake_kernel\s*;")
 CFG_TEST_LINE = re.compile(r"(?m)^[ \t]*#[ \t]*\[[ \t]*cfg[ \t]*\([ \t]*test[ \t]*\)[ \t]*\][ \t]*\n[ \t]*mod[ \t]+tests[ \t]*\{")
 OBSERVATION_TYPES = ("WorkerObserver", "KernelReads", "KernelObserver", "FakeKernel", "KernelRoot", "KernelRoots",
@@ -5935,10 +5938,10 @@ def check_observation(base: Path) -> int:
       root opens lie inside KernelRoots::open_after_seal's body;
     - implementations: every impl header naming WorkerObserver or KernelReads is one of OBSERVATION_IMPLS, in its file,
       each exactly once (no other, blanket, generic, primitive or path-qualified impl);
-    - the fake kernel: fake_kernel, FakeKernel and convert_v3_config occur (read without comments, literal contents
-      emptied) only in fake_kernel.rs, as lib.rs's one `pub mod fake_kernel;` and inside strict #[cfg(test)] mod tests
-      blocks; fake_kernel.rs re-exports nothing, defines no struct but FakeKernel, no enum, union or trait, no impl but
-      `impl FakeKernel` and `impl KernelReads for FakeKernel`, no type item but its one `type Pidfd`, and names neither
+    - the fake kernel: fake_kernel, FakeKernel, convert_v3_config and convert_v4_config occur (read without comments,
+      literal contents emptied) only in fake_kernel.rs, as lib.rs's one `pub mod fake_kernel;` and inside strict
+      #[cfg(test)] mod tests blocks; fake_kernel.rs re-exports nothing, defines no struct but FakeKernel, no enum,
+      union or trait, no impl but `impl FakeKernel` and `impl KernelReads for FakeKernel`, no type item but its one `type Pidfd`, and names neither
       KernelObserver nor WorkerObserver (no wrapper);
     - no linked source renames or aliases OBSERVATION_TYPES;
     - linux_os.rs: LinuxKernelReads's only fields are two KernelRoots, and the file names no static, thread_local! or

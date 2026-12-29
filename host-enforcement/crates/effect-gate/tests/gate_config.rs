@@ -32,10 +32,14 @@ fn identity(base: &str, leaf: char, key: char) -> Value {
 }
 
 /// The ACTIVE configuration of the I07 v3 vectors, with no observed worker (Q-HE3D-2 (a)).
+/// Both runs of that configuration carry one binding digest; a signed file has one for each nonce (I05 v5, section 2),
+/// so run-two gets its own.
 fn active_gate() -> Value {
     let vectors = json::parse(I07_VECTORS).expect("the I07 vectors parse");
     let mut gate = vectors.get("configs").and_then(|configs| configs.get("ACTIVE")).cloned().expect("ACTIVE");
     remove(&mut gate, &["observedWorkers"]);
+    let mut gate = effect_gate::fake_kernel::convert_v4_config(&gate).expect("v5's conversion");
+    set(&mut gate, &["runs", "run-two", "bindingDigest"], Value::str(&pin('7')));
     gate
 }
 
@@ -223,6 +227,22 @@ fn server_certificate_digests_are_r47_distinct_and_not_the_gates_own() {
     }
     // A pin of a key or a CA is not a leaf certificate's.
     mutated(|value| set(value, &field("run-one"), Value::str(&pin('c')))).expect("a chain's CA pin is not a leaf");
+}
+
+/// HE-003A4 (I05 v5 section 2): the two refusals of the gate program's own, and the I05 `Config`'s for a v4 run.
+#[test]
+fn binding_digests_are_distinct_and_identities_have_whole_parts() {
+    let binding = node(&mut document(), &["gate", "runs", "run-one", "bindingDigest"]).clone();
+    refused_check(|value| set(value, &["gate", "runs", "run-two", "bindingDigest"], binding), "same bindingDigest");
+    // Every manifest of the signed profile, also one that stands in no case.
+    let unused = "sha256:0000000000000000000000000000000000000000000000000000000000000d01";
+    for (member, value) in [("name", ""), ("name", "a/b"), ("namespace", ""), ("namespace", "/")] {
+        refused_check(|document| set(document, &["gate", "manifests", unused, member], Value::str(value)), "empty part or a /");
+    }
+    match mutated(|value| set(value, &["gate", "runs", "run-one", "caseId"], Value::str("CASE"))) {
+        Err(GateConfigError::Gate(error)) => assert!(format!("{error:?}").contains("a run is not a closed v5 run"), "{error:?}"),
+        other => panic!("a v4 run: expected the I05 Config's refusal, got {other:?}"),
+    }
 }
 
 #[test]

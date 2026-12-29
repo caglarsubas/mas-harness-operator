@@ -4722,3 +4722,111 @@ B and D" (C14-C16):
 - MON-HG3-PR1-RULE (Q-HG3-11/12 (a), the F6 GO, the packet review round 1 folds).
 
 The complete messages are recorded in the operator's HE-GATE decisions record (`hegate/OWNER_DECISIONS.md`).
+
+## HE-003A4: several cases under one run nonce, I05 v5 (effect-gate, the gate program)
+
+The gate moves from I05 v4 to I05 v5 (`contracts/i05-v5/`, MET-035). Before, a run nonce was one case; now it holds one
+or more, and each binds once, all in one generation. A process restart compares its journal with the signed
+configuration before it writes a record or the failure marker (R356). The wire is unchanged: v3's frames, schema and
+outcome table, v4's observation. The READMEs of v3, v4 and v5 decide; the v5 model
+(`scripts/i05_gate_channel_v5.py`, pinned in `contracts/PROVENANCE.md`) was read as specification only.
+
+### Points taken from the v5 model
+
+| # | Point |
+|---|---|
+| K8 | The order of steps 1 to 4 (README section 2) has the kernel table before `runs`. The production `Config` has no kernel table (R91), so there `kernel` is an unknown field; the test side reads the table first, as the model does |
+| K9 | `convert_v4_config` gives each nonce one case and changes nothing else; a v3 configuration goes through `convert_v3_config` first. Its one refusal text is R10-defined: a configuration without `runs`, a run that is no object, one without `caseId`, `requestDigest` or `manifests`, or a `caseId` that is no text gets it, and not v4's own text. Test support only |
+
+### R10-defined behaviour
+
+| # | Behaviour | Why |
+|---|---|---|
+| R352 | **Configuration.** `Run` holds `binding_digest`, `server_certificate_digest` and `cases` (caseId to `Case { request_digest, manifests }`). The refusals are README section 2's, text for text and in its order. `runs` that is absent or no object answers right after the static worker list. Then come, R10-defined, an unknown field and any other field of a wrong type; then steps 5 to 9. A nonce or a caseId that is not text (a lone surrogate), or a member of a `priorBindings` list that is no text, is refused with a text of ours | The contract orders its own faults only; the unknown-field check stays where R91 has it, except that step 4 is before it |
+| R353 | **The bound case** is kept as the nonce and the case's sorted manifest digests, the list that its BIND record holds; the record does not name the case. Inside one nonce no two cases share a digest, and only a nonce's single case may have none, so the list names exactly one case | Memory and journal hold the same key, so a restart needs no other source |
+| R354 | **BIND** follows README section 3, steps 1 to 10. MANIFEST_REUSED looks at every case of the nonce; the record, `caseManifestSetDigest` and ARM at the bound case only. The end of a run's time is a set of nonces: a nonce enters it when its EXPIRED record is durable, not before | Section 4: the rule follows from the journal alone, not from a clock |
+| R355 | **A restart, in memory or of the process, knows what the journal says and nothing more.** The bound execution, its expiry, the used executionIds, the bound cases, the expired nonces, the actions and the state are recomputed from it. The state counts every action of the generation, each known by its BIND and its number; the action list shows those since the last BIND. The last record of an action decides, a DENIED too. A SEALED alone makes it terminal and sealed | README sections 5.4 to 5.6 |
+| R356 | **The comparison** (README section 5.2) stands in `Gate::reopened`, which every process restart passes, `PolicyGate::open`'s included, before a record or the failure marker is written. The stores are open by then: for a generation that the index does not name, their opening has written its document file, if that was not there, and its index entry, and both stay after the refusal. So that generation is the newest from then on, and an earlier one does not start again (R28 of HE-002C). For a generation that the index names, a refused start changes no file. It answers `GateError::JournalMisfit`, text `gate::JOURNAL_MISFIT`. A journal with a torn record is not compared. The restart in memory does not compare: its entries are ones that this gate wrote, that `reopened` compared, or torn. `status::gate_open` gives this error the exit status 27 and every other error of `open` its 23; `STAGES` gains 27 | The number alone says that a record did not fit (section 5.1). A first start has an empty journal, so `create` has nothing to compare |
+| R357 | **The closed forms.** `frame::decode_record` checks every value of README section 6: the ranges, the state that belongs to each reason, the details that belong to each classification, and the rising list of MAINT_ENDED. What differs is no record and counts as torn, in this generation and in an earlier one. The gate writes no such value itself: the frames' schema and the upstream checks bound what it records | Section 5.3. Before, the decoder checked the shape and the names, not the ranges |
+| R358 | **The signed file** is `planeon.effect-gate-config/v4`; the signing domain changes with it, and v3 is refused. This v4 counts the signed file's formats and holds I05 v5's form of `runs`; the "v4 file" that README section 2 refuses is one in I05 v4's form. Two refusals join `GateConfig::parse` (status 13): an identity in the signed profile with an empty part or a `/` in one, and one `bindingDigest` for two nonces. The limit of 32 manifests stays and counts all cases together. `lifetimes` stays keyed by the nonce: one end for all its cases | README section 2, "The gate program". Nothing is deployed, and the signer key is empty until HE-008 |
+| R359 | **Gate rules** (`tools/gate.py`). `CONTRACTS` 69 -> 71 (v5's README and vectors). The rule that keeps the fake kernel out of production code (R96) names both converters | R96 |
+
+### Superseded
+
+- M24: EXECUTION_REPLAY over this generation's nonces is now over its pairs of nonce and case (R354). The other steps
+  and their order stay.
+- M30: the replay restart that kept the bound execution, its expiry and the used IDs from memory (R355); the actions
+  "since the last BIND" as what the state counts.
+- Q-HE2C-3 (a), the one stated difference between a replay restart and a process restart: it ends. After an EXPIRED
+  write that failed, both restarts know no expiry, and a later EXPIRE writes the record. `stores_restart.rs` now asks for
+  equal journals in every case. The order that the decision kept stays: `expired` is set before the EXPIRED write. The
+  decision is the owner's; see "Owner and monitor decisions" below.
+- R83's format, version 3 since R91: version 4 (R358). R71's table of statuses gains 27 (R356).
+- The unit tests' records in `frame.rs` that held a free text, a number out of its range or a state that does not
+  belong to its kind or reason: they hold allowed values now, the pinned frames with new digests.
+
+### Tests
+
+- `replay_i05_v5.rs` (new): V01-V60 and OB01-OB18 on both frame paths; V01-V60 again on file stores, where GATE_RESTART
+  is a process restart; C01-C63; M01-M09; the 201 starts on real files, each torn entry written in two ways, with the 23
+  end states; a refused start of a generation that the index names leaves both folders byte for byte;
+  `PolicyGate::open` refuses the same way, status 27. For a generation that the index does not name, the document file
+  and the index entry are new after the refusal, and no record and no marker is.
+- The tests of v3 and v4 keep their vectors and expected answers: only the lines that build a configuration gain
+  `convert_v4_config`. Three exceptions: `stores_restart.rs` (Q-HE2C-3 (a) ends, README sections 4 and 5.6); the
+  fixtures of `gate_config.rs` and `gate_config_v2.rs`, where run-two gets its own binding digest (README section 2);
+  and `test_gate.py`'s count of registered contract files, 69 to 71.
+- Three more earlier expectations follow R352 to R359: `frame.rs`'s unit tests took records with free texts, with numbers
+  out of range (action numbers 0 and 65535, httpStatus -1), and with states that do not belong to their kind or reason
+  (INVALIDATED for RESPONSE_OUT_OF_BOUNDS, INSPECTING for RECONCILIATION_REQUIRED, DRAINED with DRAINING, RESTARTED
+  with ACTIVE). README section 6 counts all three sorts as torn, so the values are allowed ones now, and 257 is refused;
+  `gate_status.rs`'s list of statuses gains 27; the format's name in `gate_config_v2.rs` and `signed_config.rs` is v4.
+- `gate_config.rs`, `gate_config_v2.rs`, `gate_status.rs`, `signed_config.rs` and `test_gate.py`: rows for R356, R358 and
+  R359.
+- An author outside the packet wrote tests from the contract's text and a list of public names, without the code: the
+  seven files `outside_i05_v5_*.rs`, 52 tests, and their helper `outside_support`. In their first run 47 passed. Five
+  stopped in the helper that builds the signed file, because the list of names left out two facts of the file's form
+  (`chain` is a list; `gate` keeps `brokerChallenge`). The author got these facts and corrected the helper; no
+  expectation changed, and all 52 pass.
+
+### Evidence
+
+On 30 December 2026, offline, on a Mac, on the working tree of this packet before its commit:
+- effect-gate, gate-tls and gate: 354 tests of the packet and its base; the outside author's 52; the other crates' 566;
+  0 failed.
+- After the first round of the packet's review, with its repairs in texts and one new test: the three crates again, 407
+  passed (355 and the author's 52), 0 failed. After the second round, a new reader's, with texts and two more rows in one
+  test: the same 407, and `gate.py`'s self-test, 485 tests, OK.
+- The two release builds, then `gate.py`: `he-gate: passed`, 153 s together. Self-test 485 tests, OK; contracts 71; 256
+  workspace sources.
+- `planeon-gate` is new: x86_64 e8b1b0d2691b2d66fc56c75e39ff43388187dc0faa82daf3db5ccef2d7aee1d0, aarch64
+  e1f84abf7eb626a4c0a7e0e8718d0dd0d8058a26a05cbdd2bfb6bd0e41fb7b03. The other four binaries of each target are
+  byte-identical to the base's.
+- One run before that ended red by a wrong set-up: `gate.py` was started without the two builds whose files it reads.
+- Not run: anything on Linux, with a real server or on a cluster.
+
+### Stated residuals
+
+- README section 9: the gate binds the next case while an object of the last one is left, and then nothing can delete it.
+  The server prevents that, not the gate.
+- An end of time that nobody recorded does not refuse a BIND. It succeeds and expires before the next frame (section 4).
+- One fault ends the next start with 27 and not with HELD: a BIND's last byte is on the disk, but its sync and its
+  revocation both fail (the window of Q-HE2C-1). The gate is HELD and still holds the case before. If that case's
+  EXPIRED is recorded then, the disk shows a whole BIND and an EXPIRED of another execution. Nobody can bind or write
+  in that generation either way.
+- The closed forms (R357) also hold for records of an earlier generation: a BIND with an identity that has an empty part
+  is torn there and blocks nothing. Nothing is deployed, so no such journal exists; one that did would need
+  `priorBindings` (README section 5.1).
+- The file store and the signed file at a real gate, and the end of a run seen before the next frame, are for the live
+  test on Linux (section 10).
+- The two waits of section 7 and the short object of section 8 bind the server and the campaign's client; nothing here
+  changes for them.
+
+### Owner and monitor decisions
+
+- The owner's answers of 24 and 26 December 2026 on the two waits stand in the contract (section 7).
+- ORC-R10-GATE-CASE-RULED (30 December 2026): the build word for this packet and its place, first of four.
+- **Open when this was written: the end of Q-HE2C-3 (a).** The owner accepted the difference of one record on 13 October
+  2026. I05 v5's README (sections 4 and 5.6) leaves no room for it, but the question to the owner for the merge of v5
+  (harness-onion's PR 311) did not name the exception. So its end is the owner's to confirm, in the question for
+  publishing this packet.

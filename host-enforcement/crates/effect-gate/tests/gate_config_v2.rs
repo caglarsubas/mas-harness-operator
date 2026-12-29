@@ -1,6 +1,6 @@
-//! HE-003A2 DESIGN section 5 and section 9 (owner decision Q-A2-5 (a)): configuration format v2's `enrolledWriter`
-//! member, on a valid v2 document (built here from the I07 v3 vectors' ACTIVE configuration, as HE-003D's tests build
-//! theirs) and on one mutation per refusal: the member missing or extra, its object not closed, the executable relative,
+//! HE-003A2 DESIGN section 5 and section 9 (owner decision Q-A2-5 (a)): the `enrolledWriter` member, which
+//! came with format v2, on a valid document of today's format, v4 (built here from the I07 v3 vectors' ACTIVE
+//! configuration, as HE-003D's tests build theirs) and on one mutation per refusal: the member missing or extra, its object not closed, the executable relative,
 //! with a `.` or `..` component, ending in `" (deleted)"`, longer than 255 bytes, holding a non-ASCII character, a NUL
 //! or another control character (0x01-0x1f, 0x7f; in either spelling: PR review round 1, R1-5); and a v1 document
 //! refused.
@@ -29,15 +29,22 @@ fn identity(base: &str, leaf: char, key: char) -> Value {
                 ("key", file(&format!("{base}.key"), key))])
 }
 
+/// The ACTIVE configuration of the I07 v3 vectors, converted to v5.
+/// Both runs of that configuration carry one binding digest; a signed file has one for each nonce (I05 v5, section 2),
+/// so run-two gets its own.
 fn active_gate() -> Value {
     let vectors = json::parse(I07_VECTORS).expect("the I07 vectors parse");
     let mut gate = vectors.get("configs").and_then(|configs| configs.get("ACTIVE")).cloned().expect("ACTIVE");
-    let Value::Object(members) = &mut gate else { panic!("ACTIVE is an object") };
-    members.remove(&JStr::new("observedWorkers")).expect("the I07 v3 configuration lists observed workers");
+    members(&mut gate).remove(&JStr::new("observedWorkers")).expect("the I07 v3 configuration lists observed workers");
+    let mut gate = effect_gate::fake_kernel::convert_v4_config(&gate).expect("v5's conversion");
+    let run = ["runs", "run-two"].iter().fold(&mut gate, |node, key| {
+        members(node).get_key_mut(&JStr::new(key)).expect("I07's ACTIVE has two runs")
+    });
+    members(run).insert(JStr::new("bindingDigest"), Value::str(&format!("sha256:{}", "7".repeat(64))));
     gate
 }
 
-/// A valid v2 document with `executable` as the enrolled writer's path.
+/// A valid document with `executable` as the enrolled writer's path.
 fn document_with(executable: Value) -> Value {
     object(vec![
         ("format", Value::str(FORMAT)),
@@ -80,10 +87,10 @@ fn refused_check(executable: &str, what: &str) {
 }
 
 #[test]
-fn the_format_is_v2_and_the_enrolled_path_is_typed() {
-    assert_eq!(FORMAT, "planeon.effect-gate-config/v3");
+fn the_format_is_v4_and_the_enrolled_path_is_typed() {
+    assert_eq!(FORMAT, "planeon.effect-gate-config/v4");
     assert_eq!(DELETED_SUFFIX, " (deleted)");
-    let config = parse(&document()).expect("the valid v2 document passes");
+    let config = parse(&document()).expect("the valid document passes");
     assert_eq!(config.writer_executable, ENROLLED.as_bytes());
     // JCS order: credentials < enrolledWriter < format, so the document still starts with the credentials.
     let text = String::from_utf8(json::canonical(&document()).expect("canonical")).expect("ASCII");
@@ -180,7 +187,9 @@ fn a_v1_document_is_refused() {
     // A complete v1 document (no enrolledWriter, the v1 format) is refused too.
     members(&mut v1).remove(&JStr::new("enrolledWriter")).expect("the member exists");
     assert!(matches!(parse(&v1), Err(GateConfigError::Schema(_))), "a v1 document");
-    let mut v2 = document();
-    members(&mut v2).insert(JStr::new("format"), Value::str("planeon.effect-gate-config/v2"));
-    assert!(matches!(parse(&v2), Err(GateConfigError::Schema(_))), "another version");
+    for version in ["v2", "v3", "v5"] {
+        let mut other = document();
+        members(&mut other).insert(JStr::new("format"), Value::str(&format!("planeon.effect-gate-config/{version}")));
+        assert!(matches!(parse(&other), Err(GateConfigError::Schema(_))), "another version, {version}");
+    }
 }

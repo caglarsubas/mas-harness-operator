@@ -138,6 +138,7 @@ fn file_stores_debug_prints_the_generation_only() {
 fn after_a_restart_the_channel_is_closed_and_the_bound_run_comes_from_the_journal() {
     let (journal, marker) = place("restart");
     let (converted, kernel) = effect_gate::fake_kernel::convert_v3_config(&config()).expect("v4's conversion");
+    let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
     let mut gate = PolicyGate::create(&converted, &kinds(), stores(&journal, &marker)).expect("a new generation")
         .with_observer(Box::new(effect_gate::KernelObserver::new(kernel)));
     broker(&mut gate, "GENERATION_STATUS", empty());
@@ -156,6 +157,7 @@ fn a_restart_after_answer_late_is_held() {
     // digest is the one before the restart, and the restart is HELD, the state it names.
     let (journal, marker) = place("answer-late");
     let (converted, kernel) = effect_gate::fake_kernel::convert_v3_config(&config()).expect("v4's conversion");
+    let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
     let mut gate = PolicyGate::create(&converted, &kinds(), stores(&journal, &marker)).expect("a new generation")
         .with_observer(Box::new(effect_gate::KernelObserver::new(kernel)));
     broker(&mut gate, "GENERATION_STATUS", empty());

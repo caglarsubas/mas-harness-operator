@@ -60,11 +60,13 @@ fn configuration_refusals() {
             merged.insert(key.clone(), value.clone());
         }
         let (converted, _) = convert_v3_config(&Value::Object(merged)).expect("v4's conversion");
+        let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
         let refusal = Config::from_value(&converted).err().map(|error| error.message().to_string());
         assert_eq!(refusal.as_deref(), Some(text(row, "expect")), "configuration refusal {id}");
     }
     for name in ["ACTIVE", "INSPECTING", "LATER"] {
         let (converted, _) = convert_v3_config(field(field(&vectors, "configs"), name)).expect("v4's conversion");
+        let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
         assert!(Config::from_value(&converted).is_ok(), "{name} is accepted");
     }
 }

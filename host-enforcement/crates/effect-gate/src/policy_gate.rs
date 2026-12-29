@@ -449,7 +449,8 @@ impl PolicyGate {
 
     /// The process restart (HE-002C DESIGN §8): the gate as the files leave it, then GATE_RESTART's I07 path (no
     /// outstanding write, the writes and the maintenance rebuilt from the journal, the base restart with a HELD floor
-    /// when a write is ambiguous, RESTARTED appended once, no session). The write counters start at zero.
+    /// when a write is ambiguous, RESTARTED appended once, no session). The write counters start at zero. A journal that
+    /// does not fit the configuration is refused before a record or the marker is written (`GateError::JournalMisfit`).
     pub fn open(config_value: &Value, kinds_value: &Value, stores: FileStores)
                 -> Result<(PolicyGate, PolicyOutput), PolicyGateError> {
         let (config, parts) = Parts::read(config_value, kinds_value)?;
@@ -1104,7 +1105,8 @@ mod tests {
 
     fn active_config() -> Value {
         let v3 = parse(VECTORS).get("configs").and_then(|configs| configs.get("ACTIVE")).cloned().unwrap_or(Value::Null);
-        crate::fake_kernel::convert_v3_config(&v3).map_or(Value::Null, |(config, _)| config)
+        let v4 = crate::fake_kernel::convert_v3_config(&v3).map_or(Value::Null, |(config, _)| config);
+        crate::fake_kernel::convert_v4_config(&v4).unwrap_or(Value::Null)
     }
 
     fn with_member(config: &Value, key: &str, member: Option<Value>) -> Value {
@@ -1121,6 +1123,7 @@ mod tests {
     fn gate() -> PolicyGate {
         let v3 = parse(VECTORS).get("configs").and_then(|configs| configs.get("ACTIVE")).cloned().unwrap_or(Value::Null);
         let Ok((config, kernel)) = crate::fake_kernel::convert_v3_config(&v3) else { panic!("ACTIVE converts") };
+        let Ok(config) = crate::fake_kernel::convert_v4_config(&config) else { panic!("ACTIVE converts to v5") };
         match PolicyGate::new(&config, &parse(KINDS)).map(|gate| gate.with_observer(Box::new(KernelObserver::new(kernel)))) {
             Ok(gate) => gate,
             Err(error) => panic!("the ACTIVE configuration builds a PolicyGate: {error:?}"),

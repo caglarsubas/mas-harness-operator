@@ -15,10 +15,15 @@
 //! The strict decoders accept exactly what the gate writes: a payload must be UTF-8 JSON that re-encodes to the same
 //! bytes, and a record must be one of the tuples `Record::to_doc` produces, checked by re-encoding the decoded record
 //! (R21: anything else is TORN).
+//!
+//! HE-003A4 (I05 v5, README sections 5.3 and 6): the table of the 22 kinds is closed in its values too. A digest,
+//! identifier, number, status or state out of its range, and members that do not belong together (a UID with another
+//! verb than DELETE, a details object of another classification, a reason with another state), make the entry TORN.
 
 use i05_protocol::json::{self, Doc, Value};
-use i05_protocol::{sha256, FrameError, Verb};
+use i05_protocol::{sha256, FrameError, Kind, Verb};
 
+use crate::gate_config::is_digest;
 use crate::journal::{ChannelEnd, Entry, Record, TerminalDetails, WriteDetails};
 use crate::policy::{Prior, WriteOperation};
 use crate::types::{AbortReason, Classification, CloseReason, FatalReason, Invalidation, MaintenanceEnd, SessionEnd, State};
@@ -285,21 +290,71 @@ fn optional_text(value: &Value) -> Option<Option<String>> {
     }
 }
 
-fn texts(value: &Value) -> Option<Vec<String>> {
-    value.as_array()?.iter().map(text).collect()
+/// The text of a value that has `form`.
+fn formed(value: &Value, form: impl Fn(&str) -> bool) -> Option<String> {
+    value.as_str().filter(|text| form(text)).map(str::to_string)
+}
+
+fn formed_or_null(value: &Value, form: impl Fn(&str) -> bool) -> Option<Option<String>> {
+    if value.is_null() { Some(None) } else { formed(value, form).map(Some) }
+}
+
+fn formed_list(value: &Value, form: impl Fn(&str) -> bool) -> Option<Vec<String>> {
+    value.as_array()?.iter().map(|member| formed(member, &form)).collect()
+}
+
+/// An execution ID or a generation: 64 lowercase hex digits.
+fn is_hex_id(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// A run nonce: 1 to 63 of a-z, 0-9, point and hyphen, the first a letter or a digit.
+fn is_nonce(text: &str) -> bool {
+    let plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    text.len() <= 63
+        && text.bytes().next().is_some_and(plain)
+        && text.bytes().all(|byte| plain(byte) || byte == b'.' || byte == b'-')
+}
+
+/// A manifest identity: a renderable kind, a namespace and a name with a `/` between them, no part empty.
+fn is_identity(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('/').collect();
+    matches!(parts.as_slice(), [kind, namespace, name]
+        if Kind::parse(kind).is_some() && !namespace.is_empty() && !name.is_empty())
+}
+
+fn is_uid(text: &str) -> bool {
+    (1..=128).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+fn is_version(text: &str) -> bool {
+    (1..=64).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
 fn integer(value: &Value) -> Option<i64> {
     value.as_int()?.to_i64()
 }
 
-fn small(value: &Value) -> Option<u16> {
-    u16::try_from(integer(value)?).ok()
+/// An action or write number, 1 to 256.
+fn number(value: &Value) -> Option<u16> {
+    u16::try_from(integer(value)?).ok().filter(|number| (1..=256).contains(number))
 }
 
-fn state(value: &Value) -> Option<State> {
-    State::parse(value.as_str()?)
+fn http_status(value: &Value) -> Option<i64> {
+    integer(value).filter(|status| (100..=599).contains(status))
 }
+
+/// The status of an answer that leaves a mutation's outcome unknown: no 4xx other than 408.
+fn unknown_status(value: &Value) -> Option<i64> {
+    http_status(value).filter(|status| *status == 408 || !(400..=499).contains(status))
+}
+
+fn one_state(value: &Value, allowed: &[State]) -> Option<State> {
+    State::parse(value.as_str()?).filter(|state| allowed.contains(state))
+}
+
+/// The states a drain or a restart records.
+const ENDED: [State; 3] = [State::Closed, State::Invalidated, State::Held];
 
 fn named<T: Copy>(value: &Value, candidates: &[T], name: impl Fn(T) -> &'static str) -> Option<T> {
     let wanted = value.as_str()?;
@@ -357,39 +412,53 @@ fn invalidation(value: &Value) -> Option<Invalidation> {
     named(value, &FATAL_REASONS, FatalReason::as_str).map(Invalidation::Fatal)
 }
 
-fn terminal_details(value: &Value) -> Option<TerminalDetails> {
-    let members = value.as_object()?.len();
-    Some(match members {
-        0 => TerminalDetails::None,
-        1 if value.get("aborted")?.as_str() == Some("UPSTREAM_TIMEOUT") => TerminalDetails::Aborted,
-        2 => TerminalDetails::Reconciliation {
-            http_status: integer(value.get("httpStatus")?)?,
-            result_digest: text(value.get("resultDigest")?)?,
+/// The states an INVALIDATED record may carry with its reason.
+fn invalidated_states(reason: Invalidation) -> &'static [State] {
+    match reason {
+        Invalidation::Close(CloseReason::NormalDrain) => &[],
+        Invalidation::Close(CloseReason::StorageFailure) => &[State::Invalidated, State::Held],
+        Invalidation::Close(CloseReason::ReconciliationRequired) => &[State::Held],
+        Invalidation::Close(CloseReason::Revocation | CloseReason::Expiry | CloseReason::PeerFailure
+                            | CloseReason::ObservationFailure) => &[State::Invalidated],
+        Invalidation::Fatal(_) | Invalidation::WriterPeerDeviation => &[State::Held],
+    }
+}
+
+/// A TERMINAL's details, which belong to its classification.
+fn terminal_details(class: Classification, value: &Value) -> Option<TerminalDetails> {
+    Some(match (class, value.as_object()?.len()) {
+        (Classification::IoAmbiguous, 0) => TerminalDetails::None,
+        (Classification::IoAmbiguous, 1) if value.get("aborted")?.as_str() == Some("UPSTREAM_TIMEOUT") => TerminalDetails::Aborted,
+        (Classification::IoAmbiguous, 2) => TerminalDetails::Reconciliation {
+            http_status: unknown_status(value.get("httpStatus")?)?,
+            result_digest: formed(value.get("resultDigest")?, is_digest)?,
         },
-        4 => TerminalDetails::Delivered {
-            http_status: integer(value.get("httpStatus")?)?,
-            result_digest: text(value.get("resultDigest")?)?,
-            observed_uid: optional_text(value.get("observedUid")?)?,
-            observed_resource_version: optional_text(value.get("observedResourceVersion")?)?,
+        (Classification::DeliveredResult, 4) => TerminalDetails::Delivered {
+            http_status: http_status(value.get("httpStatus")?)?,
+            result_digest: formed(value.get("resultDigest")?, is_digest)?,
+            observed_uid: formed_or_null(value.get("observedUid")?, is_uid)?,
+            observed_resource_version: formed_or_null(value.get("observedResourceVersion")?, is_version)?,
         },
         _ => return None,
     })
 }
 
-fn write_details(value: &Value) -> Option<WriteDetails> {
-    let members = value.as_object()?.len();
-    Some(match members {
-        0 => WriteDetails::Lost,
-        1 => WriteDetails::Aborted(named(value.get("aborted")?, &ABORT_REASONS, AbortReason::as_str)?),
-        2 => WriteDetails::Reconciliation {
-            http_status: integer(value.get("httpStatus")?)?,
-            result_digest: text(value.get("resultDigest")?)?,
+/// A WRITE_TERMINAL's details, which belong to its classification.
+fn write_details(class: Classification, value: &Value) -> Option<WriteDetails> {
+    Some(match (class, value.as_object()?.len()) {
+        (Classification::IoAmbiguous, 0) => WriteDetails::Lost,
+        (Classification::IoAmbiguous, 1) => {
+            WriteDetails::Aborted(named(value.get("aborted")?, &ABORT_REASONS, AbortReason::as_str)?)
+        }
+        (Classification::IoAmbiguous, 2) => WriteDetails::Reconciliation {
+            http_status: unknown_status(value.get("httpStatus")?)?,
+            result_digest: formed(value.get("resultDigest")?, is_digest)?,
         },
-        4 => WriteDetails::Delivered {
-            http_status: integer(value.get("httpStatus")?)?,
-            result_digest: text(value.get("resultDigest")?)?,
-            observed_uid: optional_text(value.get("observedUid")?)?,
-            observed_resource_version: optional_text(value.get("observedResourceVersion")?)?,
+        (Classification::DeliveredResult, 4) => WriteDetails::Delivered {
+            http_status: http_status(value.get("httpStatus")?)?,
+            result_digest: formed(value.get("resultDigest")?, is_digest)?,
+            observed_uid: formed_or_null(value.get("observedUid")?, is_uid)?,
+            observed_resource_version: formed_or_null(value.get("observedResourceVersion")?, is_version)?,
         },
         _ => return None,
     })
@@ -400,85 +469,111 @@ fn prior(value: &Value) -> Option<Option<Prior>> {
         return Some(None);
     }
     Some(Some(Prior {
-        uid: text(value.get("uid")?)?,
-        resource_version: text(value.get("resourceVersion")?)?,
-        projection_digest: text(value.get("projectionDigest")?)?,
+        uid: formed(value.get("uid")?, is_uid)?,
+        resource_version: formed(value.get("resourceVersion")?, is_version)?,
+        projection_digest: formed(value.get("projectionDigest")?, is_digest)?,
     }))
 }
 
-/// A journal record's payload back to its record (§5.3, R21).
+/// A MAINT_ENDED's ambiguous writes: write numbers, rising, each once.
+fn rising_numbers(value: &Value) -> Option<Vec<u16>> {
+    let ids = value.as_array()?.iter().map(number).collect::<Option<Vec<u16>>>()?;
+    ids.windows(2).all(|pair| pair[0] < pair[1]).then_some(ids)
+}
+
+/// A journal record's payload back to its record (§5.3, R21), if its form is one of I05 v5 section 6.
 pub fn decode_record(payload: &[u8]) -> Option<Record> {
     let value = canonical_value(payload)?;
     let (tag, fields) = value.as_array()?.split_first()?;
     let record = match (tag.as_str()?, fields) {
         ("BIND", [execution_id, run_nonce, reservation_digest, digests, identities]) => Record::Bind {
-            execution_id: text(execution_id)?,
-            run_nonce: text(run_nonce)?,
-            reservation_digest: text(reservation_digest)?,
-            manifest_digests: texts(digests)?,
-            manifest_identities: texts(identities)?,
+            execution_id: formed(execution_id, is_hex_id)?,
+            run_nonce: formed(run_nonce, is_nonce)?,
+            reservation_digest: formed(reservation_digest, is_digest)?,
+            manifest_digests: formed_list(digests, is_digest)?,
+            manifest_identities: formed_list(identities, is_identity)?,
         },
-        ("ARM", [action_id, verb, manifest_digest, recorded_uid, template_digest]) => Record::Arm {
-            action_id: small(action_id)?,
-            verb: Verb::parse(verb.as_str()?)?,
-            manifest_digest: text(manifest_digest)?,
-            recorded_uid: optional_text(recorded_uid)?,
-            template_digest: text(template_digest)?,
-        },
-        ("CONSUMED", [action_id]) => Record::Consumed { action_id: small(action_id)? },
-        ("TERMINAL", [action_id, class, after, details]) => Record::Terminal {
-            action_id: small(action_id)?,
-            classification: classification(class)?,
-            after_invalidation: after.as_bool()?,
-            details: terminal_details(details)?,
-        },
-        ("SEALED", [action_id, class, after]) => Record::Sealed {
-            action_id: small(action_id)?,
-            classification: classification(class)?,
-            after_invalidation: after.as_bool()?,
-        },
-        ("DENIED", [action_id]) => Record::Denied { action_id: small(action_id)? },
-        ("INVALIDATED", [reason, recorded]) => Record::Invalidated { reason: invalidation(reason)?, state: state(recorded)? },
-        ("CLOSED", [reason, recorded]) => {
-            Record::Closed { reason: CloseReason::parse(reason.as_str()?)?, state: state(recorded)? }
+        ("ARM", [action_id, verb, manifest_digest, recorded_uid, template_digest]) => {
+            let verb = Verb::parse(verb.as_str()?)?;
+            // Only a DELETE has the recorded UID.
+            let recorded_uid = formed_or_null(recorded_uid, is_uid)?;
+            if (verb == Verb::Delete) != recorded_uid.is_some() {
+                return None;
+            }
+            Record::Arm {
+                action_id: number(action_id)?,
+                verb,
+                manifest_digest: formed(manifest_digest, is_digest)?,
+                recorded_uid,
+                template_digest: formed(template_digest, is_digest)?,
+            }
         }
-        ("DRAINED", [recorded]) => Record::Drained { state: state(recorded)? },
+        ("CONSUMED", [action_id]) => Record::Consumed { action_id: number(action_id)? },
+        ("TERMINAL", [action_id, class, after, details]) => {
+            let classification = classification(class)?;
+            Record::Terminal {
+                action_id: number(action_id)?,
+                classification,
+                after_invalidation: after.as_bool()?,
+                details: terminal_details(classification, details)?,
+            }
+        }
+        ("SEALED", [action_id, class, after]) => Record::Sealed {
+            action_id: number(action_id)?,
+            classification: classification(class)?,
+            after_invalidation: after.as_bool()?,
+        },
+        ("DENIED", [action_id]) => Record::Denied { action_id: number(action_id)? },
+        ("INVALIDATED", [reason, recorded]) => {
+            let reason = invalidation(reason)?;
+            Record::Invalidated { reason, state: one_state(recorded, invalidated_states(reason))? }
+        }
+        ("CLOSED", [reason, recorded]) => Record::Closed {
+            reason: CloseReason::parse(reason.as_str()?).filter(|reason| *reason == CloseReason::NormalDrain)?,
+            state: one_state(recorded, &[State::Closed, State::Held])?,
+        },
+        ("DRAINED", [recorded]) => Record::Drained { state: one_state(recorded, &ENDED)? },
         ("DRAIN_STARTED", []) => Record::DrainStarted,
         ("CHANNEL_ENDED", [end]) => Record::ChannelEnded(match end.as_str()? {
             "BEFORE_FIRST_FRAME" => ChannelEnd::BeforeFirstFrame,
             "ORDERLY" => ChannelEnd::Orderly,
             _ => return None,
         }),
-        ("EXPIRED", [execution_id]) => Record::Expired { execution_id: text(execution_id)? },
-        ("LATE_UPSTREAM", [action_id]) => Record::LateUpstream { action_id: small(action_id)? },
-        ("RESTARTED", [recorded]) => Record::Restarted { state: state(recorded)? },
-        ("MAINT_REQUESTED", [generation]) => Record::MaintRequested { generation: text(generation)? },
-        ("MAINT_OPEN", [recorded]) => Record::MaintOpen { state: state(recorded)? },
-        ("MAINT_HELD", [recorded]) => Record::MaintHeld { state: state(recorded)? },
+        ("EXPIRED", [execution_id]) => Record::Expired { execution_id: formed(execution_id, is_hex_id)? },
+        ("LATE_UPSTREAM", [action_id]) => Record::LateUpstream { action_id: number(action_id)? },
+        ("RESTARTED", [recorded]) => Record::Restarted { state: one_state(recorded, &ENDED)? },
+        ("MAINT_REQUESTED", [generation]) => Record::MaintRequested { generation: formed(generation, is_hex_id)? },
+        ("MAINT_OPEN", [recorded]) => {
+            Record::MaintOpen { state: one_state(recorded, &[State::Closed, State::Invalidated])? }
+        }
+        ("MAINT_HELD", [recorded]) => Record::MaintHeld { state: one_state(recorded, &[State::Held])? },
         ("WRITE_FORWARDED", [write_id, operation, api_version, kind, namespace, name, request_digest, written_prior]) => {
             Record::WriteForwarded {
-                write_id: small(write_id)?,
+                write_id: number(write_id)?,
                 operation: WriteOperation::parse(operation.as_str()?)?,
                 api_version: text(api_version)?,
                 kind: text(kind)?,
                 namespace: optional_text(namespace)?,
                 name: text(name)?,
-                request_digest: text(request_digest)?,
+                request_digest: formed(request_digest, is_digest)?,
                 prior: prior(written_prior)?,
             }
         }
-        ("WRITE_TERMINAL", [write_id, class, details]) => Record::WriteTerminal {
-            write_id: small(write_id)?,
-            classification: classification(class)?,
-            details: write_details(details)?,
-        },
+        ("WRITE_TERMINAL", [write_id, class, details]) => {
+            let classification = classification(class)?;
+            Record::WriteTerminal {
+                write_id: number(write_id)?,
+                classification,
+                details: write_details(classification, details)?,
+            }
+        }
         ("MAINT_ENDED", [reason, writes, ambiguous]) => Record::MaintEnded {
             reason: named(reason, &MAINTENANCE_ENDS, MaintenanceEnd::as_str)?,
-            writes: small(writes)?,
-            ambiguous_write_ids: ambiguous.as_array()?.iter().map(small).collect::<Option<Vec<u16>>>()?,
+            writes: u16::try_from(integer(writes)?).ok().filter(|writes| *writes <= 256)?,
+            ambiguous_write_ids: rising_numbers(ambiguous)?,
         },
         ("WRITER_SESSION_ENDED", [how]) => Record::WriterSessionEnded { how: named(how, &SESSION_ENDS, SessionEnd::as_str)? },
-        ("WRITE_LATE_UPSTREAM", [write_id]) => Record::WriteLateUpstream { write_id: small(write_id)? },
+        ("WRITE_LATE_UPSTREAM", [write_id]) => Record::WriteLateUpstream { write_id: number(write_id)? },
         _ => return None,
     };
     // Exactly the gate's own tuple: no extra member, no other spelling.
@@ -492,12 +587,12 @@ mod tests {
     /// One tuple of every payload kind with the SHA-256 of its committed frame, computed independently of this
     /// crate from the DESIGN §4 grammar.
     const PINNED: [(&str, &str); 24] = [
-        (r#"["BIND","e-1","run-one","sha256:r",["sha256:m1","sha256:m2"],["Pod/q/p"]]"#,
-         "3dddc361615197e1d404cb1309cc04024378cc4b8c74abd11d3c1dd0197b7559"),
-        (r#"["ARM",1,"CREATE","sha256:m1",null,"sha256:t"]"#, "a51dc1f26b370e6cd363ba1c80dfbe98b296a3610845532313b8042f86ee473e"),
+        (r#"["BIND","eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","run-one","sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",["sha256:1111111111111111111111111111111111111111111111111111111111111111","sha256:2222222222222222222222222222222222222222222222222222222222222222"],["Pod/q/p"]]"#,
+         "52683d7d3c50b3f3e349af310832f44195deca36c4c39d8189a08a1e463e6ef9"),
+        (r#"["ARM",1,"CREATE","sha256:1111111111111111111111111111111111111111111111111111111111111111",null,"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]"#, "13dfd19e626d1b1bf0733c0bd9fbaeb1f9d050030519e7532e1326e1a5a65036"),
         (r#"["CONSUMED",1]"#, "6373dcc4d19e4fef1f86bc77429eecf091eb611eab2dfb25d0be2e31d12e511e"),
-        (r#"["TERMINAL",1,"DELIVERED_RESULT",false,{"httpStatus":201,"observedResourceVersion":"41","observedUid":"u-1","resultDigest":"sha256:b"}]"#,
-         "159a98ce9edef8ef943c31dc367a7b77b20bb72c7d6d53fb1c88beaa676a861e"),
+        (r#"["TERMINAL",1,"DELIVERED_RESULT",false,{"httpStatus":201,"observedResourceVersion":"41","observedUid":"u-1","resultDigest":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]"#,
+         "2ff6b780ea7cb1ae00ebb29dccbbbecdd2d6a522a558f09765f068cbd98ffff6"),
         (r#"["SEALED",1,"IO_AMBIGUOUS",true]"#, "cfa089b4e75624e82c23a132ee19b931f7f9a8c553e10c7b745b163ce989e3af"),
         (r#"["DENIED",2]"#, "e29567836d58f83f7d23803ca92e73efd469f47468fe29984c98e07f4be1e4ec"),
         (r#"["INVALIDATED","F06_INVALID_FRAME","HELD"]"#, "faaa17a9bc7cba091c0a34cdb7d718a5f8000e58dc94246107fba8b0b2e643a2"),
@@ -505,14 +600,14 @@ mod tests {
         (r#"["DRAINED","CLOSED"]"#, "76ed27b1f84f5688a1e3acd8a7aa8b5b605c2b6e937d8b464ff93b31f137e154"),
         (r#"["DRAIN_STARTED"]"#, "7610b089b846c5930a61ea1432021929fab62793169be8e5ba07a0d6a6fe7919"),
         (r#"["CHANNEL_ENDED","BEFORE_FIRST_FRAME"]"#, "0d7fda21b258763f4a240df4a6878535e7213d0b5cd319e5535260899e3f92e1"),
-        (r#"["EXPIRED","e-1"]"#, "8bee5c529b5a19a75db210d174469882298e87251c894d2d00c0f0c7a11e203e"),
+        (r#"["EXPIRED","eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"]"#, "3e20bf028b0b3e070cd91430bb0b24c07d06a20d848ff81ee5973b612a4df193"),
         (r#"["LATE_UPSTREAM",3]"#, "0841c5c90b37b37040580cc545344d86ded3d7916d5d1be489335d5d1071ec85"),
         (r#"["RESTARTED","HELD"]"#, "7437f91e0cddda63060bd025d3a3cf19fbcb9e40536a8473c6cbecd05cd77190"),
-        (r#"["MAINT_REQUESTED","g-1"]"#, "65f42ce11ae30e55608cdc27606604d2eb8356876fc8c3b0577fdde4e70af1dd"),
+        (r#"["MAINT_REQUESTED","ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]"#, "d3223e4abffd49ba047d86bdbae92589a07011432d0212783259392fd3440641"),
         (r#"["MAINT_OPEN","CLOSED"]"#, "41d4d36568af6be65bbf557df686928f05d72d09bb1dd96a7c39572f64a0958c"),
         (r#"["MAINT_HELD","HELD"]"#, "0ac921a602b1ec6831fc6107c04c9e14c69ff82411dd2a0bdb57c4ccfce39cef"),
-        (r#"["WRITE_FORWARDED",1,"UPDATE","rbac.authorization.k8s.io/v1","Role","q","r","sha256:q",{"projectionDigest":"sha256:p","resourceVersion":"41","uid":"u-1"}]"#,
-         "763dd5632965113e632cb68be350971729d68117d54e842a44a9cbc703861327"),
+        (r#"["WRITE_FORWARDED",1,"UPDATE","rbac.authorization.k8s.io/v1","Role","q","r","sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",{"projectionDigest":"sha256:0000000000000000000000000000000000000000000000000000000000000000","resourceVersion":"41","uid":"u-1"}]"#,
+         "c50bb295fb704ef8e2e8814437040fe1443c3a3057f4c4afdb4523db8618293b"),
         (r#"["WRITE_TERMINAL",1,"IO_AMBIGUOUS",{"aborted":"WRITER_CHANNEL_LOST"}]"#,
          "203193f9bc7f2286766202900d8ec2eabc9708424162f6f231a1364e26ae3fc1"),
         (r#"["MAINT_ENDED","SESSION_FATAL",2,[1,2]]"#, "24c6ded316c0931191a4884f46375a731e5570c87aeeccbf7a941cb75c701bea"),
@@ -532,22 +627,31 @@ mod tests {
         text.to_string()
     }
 
+    /// 64 times one hex digit: an execution ID or a generation.
+    fn id(digit: &str) -> String {
+        digit.repeat(64)
+    }
+
+    fn d(digit: &str) -> String {
+        format!("sha256:{}", id(digit))
+    }
+
     /// The records of [`PINNED`]'s first 22 rows, in order.
     fn pinned_records() -> Vec<Record> {
         vec![
             Record::Bind {
-                execution_id: s("e-1"),
+                execution_id: id("e"),
                 run_nonce: s("run-one"),
-                reservation_digest: s("sha256:r"),
-                manifest_digests: vec![s("sha256:m1"), s("sha256:m2")],
+                reservation_digest: d("a"),
+                manifest_digests: vec![d("1"), d("2")],
                 manifest_identities: vec![s("Pod/q/p")],
             },
             Record::Arm {
                 action_id: 1,
                 verb: Verb::Create,
-                manifest_digest: s("sha256:m1"),
+                manifest_digest: d("1"),
                 recorded_uid: None,
-                template_digest: s("sha256:t"),
+                template_digest: d("b"),
             },
             Record::Consumed { action_id: 1 },
             Record::Terminal {
@@ -556,7 +660,7 @@ mod tests {
                 after_invalidation: false,
                 details: TerminalDetails::Delivered {
                     http_status: 201,
-                    result_digest: s("sha256:b"),
+                    result_digest: d("c"),
                     observed_uid: Some(s("u-1")),
                     observed_resource_version: Some(s("41")),
                 },
@@ -568,10 +672,10 @@ mod tests {
             Record::Drained { state: State::Closed },
             Record::DrainStarted,
             Record::ChannelEnded(ChannelEnd::BeforeFirstFrame),
-            Record::Expired { execution_id: s("e-1") },
+            Record::Expired { execution_id: id("e") },
             Record::LateUpstream { action_id: 3 },
             Record::Restarted { state: State::Held },
-            Record::MaintRequested { generation: s("g-1") },
+            Record::MaintRequested { generation: id("f") },
             Record::MaintOpen { state: State::Closed },
             Record::MaintHeld { state: State::Held },
             Record::WriteForwarded {
@@ -581,8 +685,8 @@ mod tests {
                 kind: s("Role"),
                 namespace: Some(s("q")),
                 name: s("r"),
-                request_digest: s("sha256:q"),
-                prior: Some(Prior { uid: s("u-1"), resource_version: s("41"), projection_digest: s("sha256:p") }),
+                request_digest: d("d"),
+                prior: Some(Prior { uid: s("u-1"), resource_version: s("41"), projection_digest: d("0") }),
             },
             Record::WriteTerminal {
                 write_id: 1,
@@ -599,18 +703,18 @@ mod tests {
     fn more_records() -> Vec<Record> {
         vec![
             Record::Arm {
-                action_id: 65535,
+                action_id: 256,
                 verb: Verb::Delete,
-                manifest_digest: s("sha256:m"),
-                recorded_uid: Some(s("u \"quoted\" \\ \u{1}")),
-                template_digest: s("sha256:t"),
+                manifest_digest: d("1"),
+                recorded_uid: Some(s("U-2")),
+                template_digest: d("b"),
             },
-            Record::Arm { action_id: 2, verb: Verb::Get, manifest_digest: s("é"), recorded_uid: None, template_digest: s("t") },
+            Record::Arm { action_id: 2, verb: Verb::Get, manifest_digest: d("1"), recorded_uid: None, template_digest: d("b") },
             Record::Terminal {
                 action_id: 1,
                 classification: Classification::IoAmbiguous,
                 after_invalidation: true,
-                details: TerminalDetails::Reconciliation { http_status: 503, result_digest: s("sha256:x") },
+                details: TerminalDetails::Reconciliation { http_status: 503, result_digest: d("c") },
             },
             Record::Terminal {
                 action_id: 1,
@@ -629,28 +733,29 @@ mod tests {
                 classification: Classification::DeliveredResult,
                 after_invalidation: false,
                 details: TerminalDetails::Delivered {
-                    http_status: -1,
-                    result_digest: s(""),
+                    http_status: 100,
+                    result_digest: d("c"),
                     observed_uid: None,
                     observed_resource_version: None,
                 },
             },
-            Record::Sealed { action_id: 0, classification: Classification::NotForwarded, after_invalidation: false },
+            Record::Sealed { action_id: 256, classification: Classification::NotForwarded, after_invalidation: false },
             Record::Invalidated { reason: Invalidation::Close(CloseReason::StorageFailure), state: State::Held },
             Record::Invalidated { reason: Invalidation::WriterPeerDeviation, state: State::Held },
-            Record::Invalidated { reason: Invalidation::Fatal(FatalReason::ResponseOutOfBounds), state: State::Invalidated },
-            Record::Closed { reason: CloseReason::ReconciliationRequired, state: State::Inspecting },
-            Record::Drained { state: State::Draining },
+            Record::Invalidated { reason: Invalidation::Fatal(FatalReason::ResponseOutOfBounds), state: State::Held },
+            Record::Invalidated { reason: Invalidation::Close(CloseReason::StorageFailure), state: State::Invalidated },
+            Record::Closed { reason: CloseReason::NormalDrain, state: State::Held },
+            Record::Drained { state: State::Invalidated },
             Record::ChannelEnded(ChannelEnd::Orderly),
-            Record::Restarted { state: State::Active },
+            Record::Restarted { state: State::Closed },
             Record::WriteForwarded {
                 write_id: 256,
                 operation: WriteOperation::Create,
                 api_version: s("v1"),
                 kind: s("Namespace"),
                 namespace: None,
-                name: s("planeon-qual"),
-                request_digest: s("sha256:q"),
+                name: s("é \"quoted\" \\ \u{1}"),
+                request_digest: d("d"),
                 prior: None,
             },
             Record::WriteTerminal {
@@ -658,7 +763,7 @@ mod tests {
                 classification: Classification::DeliveredResult,
                 details: WriteDetails::Delivered {
                     http_status: 409,
-                    result_digest: s("sha256:b"),
+                    result_digest: d("c"),
                     observed_uid: None,
                     observed_resource_version: None,
                 },
@@ -666,7 +771,7 @@ mod tests {
             Record::WriteTerminal {
                 write_id: 3,
                 classification: Classification::IoAmbiguous,
-                details: WriteDetails::Reconciliation { http_status: 408, result_digest: s("sha256:b") },
+                details: WriteDetails::Reconciliation { http_status: 408, result_digest: d("c") },
             },
             Record::WriteTerminal { write_id: 4, classification: Classification::IoAmbiguous, details: WriteDetails::Lost },
             Record::MaintEnded { reason: MaintenanceEnd::WriteEnd, writes: 0, ambiguous_write_ids: Vec::new() },
@@ -722,7 +827,7 @@ mod tests {
             br#"[ "DRAIN_STARTED"]"#,
             br#"["DRAIN_STARTED",1]"#,
             br#"["NOPE"]"#,
-            br#"["CONSUMED",65536]"#,
+            br#"["CONSUMED",257]"#,
             br#"["CONSUMED",-1]"#,
             br#"["CONSUMED",1.0]"#,
             br#"["CONSUMED","1"]"#,
@@ -739,7 +844,78 @@ mod tests {
             assert_eq!(decode_record(payload), None, "{}", String::from_utf8_lossy(payload));
         }
         assert_eq!(decode_record(&[0xC3]), None, "not UTF-8");
-        assert_eq!(decode_record(br#"["CONSUMED",65535]"#), Some(Record::Consumed { action_id: 65535 }));
+        assert_eq!(decode_record(br#"["CONSUMED",256]"#), Some(Record::Consumed { action_id: 256 }));
+    }
+
+    /// I05 v5 section 6: a value out of its range tears the record. Each row is a whole record, one member of it and
+    /// values that member may not have; the row's own value decodes.
+    #[test]
+    fn a_value_out_of_its_range_is_torn() {
+        let (execution, digest) = (format!("\"{}\"", id("e")), format!("\"{}\"", d("1")));
+        let bind = |execution: &str, nonce: &str, digests: &str, identities: &str| {
+            format!("[\"BIND\",{execution},{nonce},{digest},{digests},{identities}]")
+        };
+        let whole = [bind(&execution, "\"a.b-1\"", "[]", "[]"),
+                     bind(&execution, &format!("\"{}\"", "a".repeat(63)), &format!("[{digest}]"), "[\"Service/a b/c\"]"),
+                     format!("[\"ARM\",1,\"DELETE\",{digest},\"{}\",{digest}]", "U".repeat(128))];
+        for payload in &whole {
+            assert!(decode_record(payload.as_bytes()).is_some(), "{payload}");
+        }
+        let delivered = |status: &str, uid: &str, version: &str| {
+            format!("[\"TERMINAL\",1,\"DELIVERED_RESULT\",true,{{\"httpStatus\":{status},\"observedResourceVersion\":{version},\
+                     \"observedUid\":{uid},\"resultDigest\":{digest}}}]")
+        };
+        assert!(decode_record(delivered("599", "null", "\"9z\"").as_bytes()).is_some());
+        let unknown = |status: &str| format!("[\"TERMINAL\",1,\"IO_AMBIGUOUS\",true,{{\"httpStatus\":{status},\"resultDigest\":{digest}}}]");
+        assert!(decode_record(unknown("408").as_bytes()).is_some());
+        let torn = [
+            bind("\"e-1\"", "\"a\"", "[]", "[]"),
+            bind(&execution.to_uppercase(), "\"a\"", "[]", "[]"),
+            bind(&execution, "\"\"", "[]", "[]"),
+            bind(&execution, "\".a\"", "[]", "[]"),
+            bind(&execution, "\"A\"", "[]", "[]"),
+            bind(&execution, &format!("\"{}\"", "a".repeat(64)), "[]", "[]"),
+            bind(&execution, "\"a\"", "[\"sha256:1\"]", "[]"),
+            bind(&execution, "\"a\"", "[]", "[\"Pod/q\"]"),
+            bind(&execution, "\"a\"", "[]", "[\"Pod//p\"]"),
+            bind(&execution, "\"a\"", "[]", "[\"Pod/q/p/x\"]"),
+            bind(&execution, "\"a\"", "[]", "[\"Secret/q/p\"]"),
+            format!("[\"ARM\",0,\"CREATE\",{digest},null,{digest}]"),
+            format!("[\"ARM\",1,\"CREATE\",{digest},\"u-1\",{digest}]"),
+            format!("[\"ARM\",1,\"DELETE\",{digest},null,{digest}]"),
+            format!("[\"ARM\",1,\"DELETE\",{digest},\"\",{digest}]"),
+            format!("[\"ARM\",1,\"DELETE\",{digest},\"{}\",{digest}]", "u".repeat(129)),
+            delivered("99", "null", "null"),
+            delivered("600", "null", "null"),
+            delivered("200", "\"u_1\"", "null"),
+            delivered("200", "null", "\"4-1\""),
+            delivered("200", "null", &format!("\"{}\"", "4".repeat(65))),
+            unknown("404"),
+            s(r#"["TERMINAL",1,"NOT_FORWARDED",false,{}]"#),
+            s(r#"["TERMINAL",1,"DELIVERED_RESULT",false,{}]"#),
+            s(r#"["TERMINAL",1,"IO_AMBIGUOUS",false,{"aborted":"WRITER_CHANNEL_LOST"}]"#),
+            s(r#"["WRITE_TERMINAL",257,"IO_AMBIGUOUS",{}]"#),
+            s(r#"["WRITE_TERMINAL",1,"DELIVERED_RESULT",{"aborted":"UPSTREAM_TIMEOUT"}]"#),
+            s(r#"["INVALIDATED","NORMAL_DRAIN","HELD"]"#),
+            s(r#"["INVALIDATED","EXPIRY","HELD"]"#),
+            s(r#"["INVALIDATED","RECONCILIATION_REQUIRED","INVALIDATED"]"#),
+            s(r#"["INVALIDATED","PEER_LOST","INVALIDATED"]"#),
+            s(r#"["CLOSED","EXPIRY","CLOSED"]"#),
+            s(r#"["CLOSED","NORMAL_DRAIN","INVALIDATED"]"#),
+            s(r#"["DRAINED","DRAINING"]"#),
+            s(r#"["RESTARTED","ACTIVE"]"#),
+            s(r#"["EXPIRED","e-1"]"#),
+            s(r#"["MAINT_REQUESTED","g-1"]"#),
+            s(r#"["MAINT_OPEN","HELD"]"#),
+            s(r#"["MAINT_HELD","CLOSED"]"#),
+            s(r#"["MAINT_ENDED","WRITE_END",257,[]]"#),
+            s(r#"["MAINT_ENDED","WRITE_END",2,[2,1]]"#),
+            s(r#"["MAINT_ENDED","WRITE_END",2,[1,1]]"#),
+            s(r#"["MAINT_ENDED","WRITE_END",2,[0]]"#),
+        ];
+        for payload in &torn {
+            assert_eq!(decode_record(payload.as_bytes()), None, "{payload}");
+        }
     }
 
     /// Three frames of different kinds, back to back, and their records.

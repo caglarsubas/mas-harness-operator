@@ -1112,10 +1112,11 @@ class ContractTests(unittest.TestCase):
     # files, admission v4's three and profile v2's vectors, beside the held v1 and admission v3 files (63).
     # HE-005A (DESIGN-HE005 revision 5 sections 2 and 4): edge record v11's four seccomp-v3 BROKER and WORKER programs (67).
     # HE-005B (DESIGN-HE005 revision 5 section 4, G-HE5B-4): edge record v12's two broker handoff rows 80 and 81 (69).
+    # HE-003A4: I05 v5's README and vectors make 71.
     def test_the_table_pins_the_effect_gate_programs(self):
         self.patch.stop()
         try:
-            self.assertEqual(len(gate.CONTRACTS), 69)
+            self.assertEqual(len(gate.CONTRACTS), 71)
             self.assertEqual({path: digest for path, digest in gate.CONTRACTS.items()
                               if path.startswith("contracts/broker-handoff-v1/")}, {
                 "contracts/broker-handoff-v1/channel.schema.json":
@@ -2483,6 +2484,7 @@ class ObservationRuleTests(Tree):
         for rel, text in (
                 ("crates/effect-gate/src/gate.rs", gate_rs + "use crate::fake_kernel::FakeKernel;\n"),
                 ("crates/effect-gate/src/policy_gate.rs", "fn f() { let _ = crate::fake_kernel::convert_v3_config; }\n"),
+                ("crates/effect-gate/src/policy_gate.rs", "fn f() { let _ = convert_v4_config; }\n"),
                 (gate.EFFECT_GATE_LIB, self.TREE[gate.EFFECT_GATE_LIB] + "pub use fake_kernel::FakeKernel;\n"),
                 (gate.EFFECT_GATE_LIB, self.TREE[gate.EFFECT_GATE_LIB] + "pub use crate::fake_kernel as k;\n"),
                 ("crates/effect-gate/src/gate.rs", gate_rs.replace("#[cfg(test)]\nmod tests {", "#[cfg(any(test, unix))]\nmod tests {")),
@@ -5172,7 +5174,8 @@ class ObserverNativeProfileTests(Tree):
         # two I01 wire files (HE-004-I01A2, edge record v9) 52; HE-004-I01B1's four (edge record v10, none embedded) 56;
         # HE-004-I01B4's seven (edge record v11, none embedded) 63; HE-005A's four seccomp-v3 programs (edge record v11,
         # BROKER embedded by the broker's seal) 67; HE-005B's two broker handoff files (edge record v12) 69.
-        self.assertEqual(len(gate.CONTRACTS), 69)
+        # HE-003A4: I05 v5's README and vectors make 71.
+        self.assertEqual(len(gate.CONTRACTS), 71)
         self.assertEqual(gate.check_native_profile_use(self.base), 4)
         self.assertEqual(gate.check_observer_contracts_module(self.base), 7)
 
@@ -5754,11 +5757,11 @@ class D2ContractCountTests(unittest.TestCase):
         # I01 wire files make 52; HE-004-I01B1 (DESIGN-I01B rev 3 section 2, G-I01B-2): edge record v10's four make 56;
         # HE-004-I01B4 (DESIGN-I01B4 rev 2 section 1.2, G-I01B-2): edge record v11's seven make 63; HE-005A (DESIGN-HE005
         # revision 5 section 2): its four seccomp-v3 BROKER and WORKER rows make 67; HE-005B (section 4, G-HE5B-4): edge
-        # record v12's two broker handoff rows make 69.
-        self.assertEqual(len(gate.CONTRACTS), 69)
+        # record v12's two broker handoff rows make 69. HE-003A4: I05 v5's README and vectors make 71.
+        self.assertEqual(len(gate.CONTRACTS), 71)
         self.assertTrue(set(D2_V6_CONTRACTS + D2_V7_CONTRACTS + I01_V9_CONTRACTS + I01B_V10_CONTRACTS
                             + I01B_V11_CONTRACTS + HE005A_V11_CONTRACTS + HE005B_V12_CONTRACTS) <= set(gate.CONTRACTS))
-        self.assertEqual(gate.check_contracts(self.base), 69)
+        self.assertEqual(gate.check_contracts(self.base), 71)
 
     def test_a_missing_changed_or_unregistered_file_refuses(self):
         for rel in (D2_V6_CONTRACTS + D2_V7_CONTRACTS + I01_V9_CONTRACTS + I01B_V10_CONTRACTS + I01B_V11_CONTRACTS
@@ -5793,7 +5796,7 @@ class D2ContractCountTests(unittest.TestCase):
             with self.assertRaisesRegex(gate.GateError, "exactly the registered files"):
                 gate.check_contracts(self.base)
             path.unlink()
-        self.assertEqual(gate.check_contracts(self.base), 69)
+        self.assertEqual(gate.check_contracts(self.base), 71)
 
 
 class D2EmbeddedContractTests(Tree):
@@ -6994,7 +6997,8 @@ class I01bContractFileTests(Tree):
     def test_the_tree_and_the_real_files_pass(self):
         # HE-005A: edge record v11's four seccomp-v3 rows join the 63 (outside the I01b rows this rule reads). HE-005B:
         # edge record v12's two broker handoff rows make 69 (also outside them).
-        self.assertEqual(len(gate.CONTRACTS), 69)
+        # HE-003A4: I05 v5's README and vectors make 71 (outside them too).
+        self.assertEqual(len(gate.CONTRACTS), 71)
         self.assertEqual(tuple(gate.I01B_EDGE_V10_ROWS), I01B_V10_CONTRACTS)
         self.assertEqual([row[0] for row in gate.I01B_EDGE_V10_ROWS.values()], [69, 70, 71, 72])
         self.assertEqual([row[1] for row in gate.I01B_EDGE_V10_ROWS.values()],

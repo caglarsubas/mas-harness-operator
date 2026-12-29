@@ -71,6 +71,7 @@ fn random_policy_event_sequences_never_panic() {
     for round in 0..300 {
         let config = field(configs, ["ACTIVE", "INSPECTING"][round % 2]);
         let (converted, kernel) = effect_gate::fake_kernel::convert_v3_config(config).expect("v4's conversion");
+        let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
         let observer = Box::new(effect_gate::KernelObserver::new(kernel));
         let mut gate = PolicyGate::new(&converted, &kinds).expect("PolicyGate").with_observer(observer);
         let mut challenge = Value::str(&challenges[0]);

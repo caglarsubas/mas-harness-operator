@@ -510,6 +510,7 @@ pub fn kinds() -> Value {
 
 pub fn new_gate() -> PolicyGate {
     let (converted, kernel) = effect_gate::fake_kernel::convert_v3_config(&config()).expect("v4's conversion");
+    let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
     let gate = PolicyGate::new(&converted, &kinds()).expect("the ACTIVE configuration builds a PolicyGate");
     gate.with_observer(Box::new(effect_gate::KernelObserver::new(kernel)))
 }

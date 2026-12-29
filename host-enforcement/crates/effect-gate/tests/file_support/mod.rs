@@ -106,6 +106,7 @@ impl Driven {
         match family {
             Family::I05 => {
                 let (converted, kernel) = convert_v3_config(config).expect("v4's conversion");
+                let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
                 let typed = Config::from_value(&converted).expect("configuration");
                 let gate = Gate::new(typed).expect("gate").with_observer(Box::new(KernelObserver::new(kernel)));
                 Driven::I05 { gate, config: config.clone() }
@@ -113,6 +114,7 @@ impl Driven {
             Family::I07 { kinds } => Driven::I07 {
                 gate: {
                     let (converted, kernel) = convert_v3_config(config).expect("v4's conversion");
+                    let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
                     PolicyGate::new(&converted, kinds).expect("PolicyGate").with_observer(Box::new(KernelObserver::new(kernel)))
                 },
                 config: config.clone(),
@@ -127,6 +129,7 @@ impl Driven {
         match family {
             Family::I05 => {
                 let (converted, kernel) = convert_v3_config(config).expect("v4's conversion");
+                let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
                 let typed = Config::from_value(&converted).expect("configuration");
                 let gate = Gate::create(typed, stores).expect("Gate::create").with_observer(Box::new(KernelObserver::new(kernel)));
                 Driven::I05 { gate, config: config.clone() }
@@ -134,6 +137,7 @@ impl Driven {
             Family::I07 { kinds } => Driven::I07 {
                 gate: {
                     let (converted, kernel) = convert_v3_config(config).expect("v4's conversion");
+                    let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
                     PolicyGate::create(&converted, kinds, stores).expect("PolicyGate::create")
                         .with_observer(Box::new(KernelObserver::new(kernel)))
                 },
@@ -150,6 +154,7 @@ impl Driven {
         match family {
             Family::I05 => {
                 let (converted, kernel) = convert_v3_config(config).expect("v4's conversion");
+                let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
                 let typed = Config::from_value(&converted).expect("configuration");
                 let (gate, output) = Gate::open(typed, stores).expect("Gate::open");
                 let gate = gate.with_observer(Box::new(KernelObserver::new(kernel)));
@@ -157,6 +162,7 @@ impl Driven {
             }
             Family::I07 { kinds } => {
                 let (converted, kernel) = convert_v3_config(config).expect("v4's conversion");
+                let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
                 let (gate, output) = PolicyGate::open(&converted, kinds, stores).expect("PolicyGate::open");
                 let gate = gate.with_observer(Box::new(KernelObserver::new(kernel)));
                 let driven = Driven::I07 { gate, config: config.clone(), kinds: kinds.clone(), challenge };

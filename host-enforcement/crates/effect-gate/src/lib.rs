@@ -15,7 +15,9 @@
 //! gate's observation of the BIND's worker (`observation`: the gate's seam, the portable five-step driver over four
 //! kernel calls, its parsers and the local diagnostic log; the Linux calls in `linux_os`) and the test-only fake
 //! kernel with v4's conversion of a v3 configuration (a public module that `tools/gate.py` keeps out of every other
-//! linked source); the configuration lists no worker.
+//! linked source); the configuration lists no worker. HE-003A4 (I05 v5) lets a run nonce hold several cases (`config`,
+//! `gate`), closes the journal records' value ranges (`frame`), compares a journal with the signed configuration at
+//! every process restart (`gate`, `status` 27) and raises the signed form to v4 (`gate_config`).
 //!
 //! Behaviour taken from the pinned models or validator rather than the READMEs, and the R10-defined behaviour, is
 //! listed in `MODEL_DEFINED.md`.
@@ -43,12 +45,12 @@ pub mod store;
 pub mod substrate;
 pub mod types;
 
-pub use config::{Config, ConfigError, PriorBindings};
+pub use config::{Case, Config, ConfigError, PriorBindings, Run};
 pub use file_store::{FileStores, OpenError, StoreDir};
 pub use gate_config::{CredentialFiles, FileRef, GateConfig, GateConfigError, IdentityFiles};
 pub use gate_sys::inet::parse_authority;
 pub use gate::{BoundRun, ChannelRefusal, ChannelState, ConnectionRefusal, Event, EventError, FrameInput, Gate, GateError,
-               Output, OutputKind, Stamp, UpstreamResponse};
+               Output, OutputKind, Stamp, UpstreamResponse, JOURNAL_MISFIT};
 pub use journal::{ChannelEnd, Entry, Record, TerminalDetails, WriteDetails};
 pub use net::{Accepted, StreamNet, Transfer};
 pub use observation::{Cause, KernelFail, KernelObserver, KernelReads, Logged, Observation, ObservationLog, PidState, Step,

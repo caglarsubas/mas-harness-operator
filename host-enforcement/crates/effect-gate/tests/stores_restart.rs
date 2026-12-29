@@ -4,8 +4,8 @@
 //! the stores are reopened with the same fault-plan handle (so pending injections carry over), and `open` restarts.
 //! Outputs and the journal equal the replay restart's, the journal file's fresh scan equals the mirror, and the
 //! snapshot equals it without the members a process restart does not keep (the counters, the connection table, the
-//! write counters). The one stated exception (owner decision Q-HE2C-3 (a)): R10-L02 and R10-L02b extended by EXPIRE
-//! journal one more EXPIRED record, because their EXPIRED write failed before the restart.
+//! write counters). HE-003A4 (I05 v5 section 5.6) ends the one exception there was (Q-HE2C-3 (a), R10-L02 and R10-L02b
+//! extended by EXPIRE): the replay restart takes the expiry from the journal too.
 
 mod file_support;
 mod policy_support;
@@ -66,18 +66,10 @@ fn check(group: &str, family: &Family, cases: Vec<(&str, &Value, Vec<Value>)>) -
             if run.scan != run.journal {
                 problems.push("the journal file's scan differs from the mirror".to_string());
             }
-            let exception = matches!(id, "R10-L02" | "R10-L02b") && extension == Some("EXPIRE");
-            let mut expected_journal = run.replay_journal.clone();
-            if exception {
-                // Q-HE2C-3 (a): the replay path kept `expired` after the failed EXPIRED write and answers without a
-                // record; the process path derives the expiry from durable records only and journals it again.
-                expected_journal.push(Entry::Record(Record::Expired { execution_id: L02_EXECUTION.to_string() }));
+            if run.journal != run.replay_journal {
+                problems.push(format!("journal\n  got  {:?}\n  want {:?}", run.journal, run.replay_journal));
             }
-            if run.journal != expected_journal {
-                problems.push(format!("journal\n  got  {:?}\n  want {:?}", run.journal, expected_journal));
-            }
-            let extra: &[&str] = if exception { &["journal"] } else { &[] };
-            let (got, want) = (kept(&run.snapshot, extra), kept(&run.replay_snapshot, extra));
+            let (got, want) = (kept(&run.snapshot, &[]), kept(&run.replay_snapshot, &[]));
             if !same(&got, &want) {
                 problems.push(format!("snapshot\n  got  {}\n  want {}", show(&got), show(&want)));
             }
@@ -120,9 +112,10 @@ fn i07_process_restarts_match_the_replay_restart() {
     assert_eq!(check("restart-i07", &Family::I07 { kinds: load(KINDS) }, cases), 36);
 }
 
-/// The stated exception is real: without the extra EXPIRE, R10-L02's process restart journals exactly the replay's.
+/// An expiry whose record could not be written is not known after a restart, in a process or in a replay (I05 v5): the
+/// next EXPIRE records it.
 #[test]
-fn the_q_he2c_3_divergence_needs_a_failed_expiry_and_a_later_expire() {
+fn a_failed_expiry_is_recorded_after_either_restart() {
     let local = load(LOCAL);
     let vectors = load(I05_VECTORS);
     let row = rows(&local, "transcripts").iter().find(|row| text(row, "id") == "R10-L02").expect("R10-L02");
@@ -135,9 +128,8 @@ fn the_q_he2c_3_divergence_needs_a_failed_expiry_and_a_later_expire() {
     let place = Place::fresh("restart-divergence", "R10-L02+EXPIRE");
     let run = process_restart(&Family::I05, config, &events, &place, "R10-L02+EXPIRE");
     assert_eq!(show(run.outputs.last().expect("an output")), r#"{"denied":[]}"#);
-    assert_eq!(run.journal.len(), run.replay_journal.len() + 1);
+    assert_eq!(run.journal, run.replay_journal);
     assert_eq!(run.journal.last(), Some(&Entry::Record(Record::Expired { execution_id: L02_EXECUTION.to_string() })));
-    assert_eq!(run.replay_journal.last(), Some(&Entry::Record(Record::Drained { state: State::Held })));
 }
 
 /// The first `count` events of an I07 v3 transcript.
@@ -181,6 +173,7 @@ fn an_ambiguous_write_restarts_held_across_processes() {
     for (case, events, expected) in cases {
         let (place, config, generation) = written(case, &events);
         let (converted, kernel) = effect_gate::fake_kernel::convert_v3_config(&config).expect("v4's conversion");
+        let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
         let (policy, output) =
             PolicyGate::open(&converted, &kinds, place.stores(&generation, None)).expect("PolicyGate::open");
         let policy = policy.with_observer(Box::new(effect_gate::KernelObserver::new(kernel)));
@@ -193,6 +186,7 @@ fn an_ambiguous_write_restarts_held_across_processes() {
         assert_eq!(writes.contains("IO_AMBIGUOUS"), ambiguous, "{case}: {writes}");
         drop(policy);
         let (converted, kernel) = effect_gate::fake_kernel::convert_v3_config(&without_writer(&config)).expect("v4's conversion");
+        let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
         let config = Config::from_value(&converted).expect("configuration");
         let (gate, output) = Gate::open(config, place.stores(&generation, None)).expect("Gate::open");
         let gate = gate.with_observer(Box::new(effect_gate::KernelObserver::new(kernel)));

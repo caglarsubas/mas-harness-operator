@@ -103,6 +103,25 @@ point is listed in `crates/effect-gate/MODEL_DEFINED.md`'s HE-003A3 section), at
 
 - `scripts/i05_gate_channel_v4.py`, sha256 `95c690cdb0744833f16fa6ac5372c2d8e3404fde9fb19a8fa4e9a0334246ae0d`, 77323 bytes
 
+## I05 gate channel v5, several cases under one run nonce (HE-003A4)
+
+Copied byte for byte from the harness-onion repository's `architecture/i05-gate-channel-v5/`, packet MET-035, read at
+its merge commit `6bf1ac4ae9231ae85305fb24585f3ef9f544d9a7` (tree `0ce7c00d9c0fdda2f363ae38b99d326864d6df6d`) with
+`git show 6bf1ac4a:<path>`, mode 100644. v5 has no schema or outcome mapping of its own: its frames are v3's, and its
+vectors pin the four v3 files above by sha256, which R10 already holds byte-exact (no v3 or v4 file changes). Both files
+are registered before use in edge registry record v15,
+`architecture/artifact-edges/operator-harness-engineering-v15.json` (published in the same packet: status
+REGISTERED_BEFORE_USE, relation BYTE_IDENTICAL, provider packet MET-035, provider commit null, consumer packet HE-003A4,
+consumer paths exactly these). The folder's `status.json` and `coverage.json` have no row and are not copied.
+
+- `contracts/i05-v5/README.md` from `architecture/i05-gate-channel-v5/README.md`, sha256 `1c301d53ae03734e2a9b1023ddc7c156f530515bbc49482dccb56da19458dfb6`, 27538 bytes
+- `contracts/i05-v5/vectors.json` from `architecture/i05-gate-channel-v5/vectors.json`, sha256 `5ef9725e6331ffeae69dce5b20a57c8d7aba3425d37ee55aa5a6fa00cd910e52`, 980237 bytes
+
+The v5 model is pinned by digest, not copied, and read as specification only (the points taken from it are listed in
+`crates/effect-gate/MODEL_DEFINED.md`'s HE-003A4 section), at the same commit:
+
+- `scripts/i05_gate_channel_v5.py`, sha256 `96bf10869511b1f93647134078369a357f3d1641b7d7ea3a0a20bb686aac3a1c`, 79085 bytes
+
 ## I06 backend profile and admission semantics v3, the observer's RBAC snapshot and ADM-4 (HE-004B1)
 
 Copied byte for byte from the harness-onion repository, each file at the provider commit its edge row names, read with

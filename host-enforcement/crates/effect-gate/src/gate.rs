@@ -25,6 +25,12 @@
 //! observation goes to the gate's in-memory diagnostic log. Every gate starts with `Unobserved` (every BIND refused);
 //! `with_observer` attaches another (the binary attaches the Linux kernel observer; tests the fake kernel). The
 //! PolicyGate's BINDs go through this same `bind` (R10-defined; v4 is silent on I07).
+//!
+//! HE-003A4 (I05 v5, README sections 3 to 5): a run nonce binds once for each of its cases, all in one generation. A
+//! BIND record holds the bound case's manifests only, and those tell its case apart; the reuse check looks at the whole
+//! nonce; once EXPIRED is recorded for one case, no further case of the nonce binds. A process restart first compares
+//! the present generation's journal with the configuration ([`GateError::JournalMisfit`], before it writes a record)
+//! unless a record is torn; the restart state counts every action of the generation, not only those since the last BIND.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -330,13 +336,14 @@ struct Action {
 }
 
 impl Action {
-    fn rebuilt(id: u16) -> Action {
+    /// An action as a restart shows it: always TERMINAL.
+    fn rebuilt(id: u16, traced: &Traced) -> Action {
         Action {
             id,
-            status: Status::Armed,
-            classification: None,
-            after_invalidation: false,
-            sealed: false,
+            status: Status::Terminal,
+            classification: Some(traced.classification),
+            after_invalidation: traced.admitted && traced.classification != Classification::NotForwarded,
+            sealed: traced.sealed,
             armed: None,
             conn: None,
             delivered: None,
@@ -356,10 +363,13 @@ struct Connection {
     consumed: bool,
 }
 
+/// The execution of the last BIND, as its record says it. `manifests` are the bound case's digests, sorted: within one
+/// nonce they belong to that case alone (I05 v5), so they name it.
 #[derive(Clone, Debug)]
 struct Bound {
     execution_id: String,
     run_nonce: String,
+    manifests: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -460,15 +470,6 @@ fn refused(reason: &str) -> Reply {
     Reply::Payload(Doc::object(vec![("result", Doc::str("REFUSED")), ("reason", Doc::str(reason))]))
 }
 
-/// Applies a rebuilt record to its action. A record for an action no ARM record introduced is unreachable from the
-/// gate's own journal; a rebuild that meets one restarts HELD (R10-defined).
-fn update(actions: &mut BTreeMap<u16, Action>, inconsistent: &mut bool, id: u16, apply: impl FnOnce(&mut Action)) {
-    match actions.get_mut(&id) {
-        Some(action) => apply(action),
-        None => *inconsistent = true,
-    }
-}
-
 /// Why a gate could not be created.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GateError {
@@ -478,7 +479,13 @@ pub enum GateError {
     NotFresh,
     /// The stores belong to another generation than the configuration.
     GenerationMismatch,
+    /// I05 v5 section 5.2, [`JOURNAL_MISFIT`]: a restart found a record of the present generation that does not lead to
+    /// exactly one case of the signed configuration. No record and no failure marker was written.
+    JournalMisfit,
 }
+
+/// The contract's text for [`GateError::JournalMisfit`].
+pub const JOURNAL_MISFIT: &str = "a journal record does not fit the signed configuration";
 
 /// Adds every binding of `from` to `into` (owner decision Q-HE2C-2 (a): the union, so it refuses more, never less).
 fn unite(into: &mut PriorBindings, from: &PriorBindings) {
@@ -488,28 +495,143 @@ fn unite(into: &mut PriorBindings, from: &PriorBindings) {
     into.manifest_identities.extend(from.manifest_identities.iter().cloned());
 }
 
+/// Whether every BIND, ARM and EXPIRED of a journal without a torn record leads to exactly one case of the signed
+/// configuration (I05 v5 section 5.2). A journal with a torn record is not compared: the torn one may be the BIND that
+/// the whole records after it need, and the restart is HELD anyway.
+fn fits(config: &Config, entries: &[Entry]) -> bool {
+    if entries.iter().any(|entry| matches!(entry, Entry::Torn)) {
+        return true;
+    }
+    let mut last: Option<(&String, &Vec<String>)> = None;
+    let (mut executions, mut cases) = (BTreeSet::new(), BTreeSet::new());
+    entries.iter().all(|entry| match entry {
+        Entry::Record(Record::Bind { execution_id, run_nonce, manifest_digests, manifest_identities, .. }) => {
+            let matching = config.runs.get(run_nonce).map_or(0, |run| {
+                let lists = run.cases.values().map(|case| config.lists_of(case));
+                lists.filter(|(digests, identities)| digests == manifest_digests && identities == manifest_identities).count()
+            });
+            last = Some((execution_id, manifest_digests));
+            matching == 1 && cases.insert((run_nonce, manifest_digests)) && executions.insert(execution_id)
+        }
+        Entry::Record(Record::Arm { manifest_digest, .. }) => last.is_some_and(|(_, digests)| digests.contains(manifest_digest)),
+        Entry::Record(Record::Expired { execution_id }) => last.is_some_and(|(bound, _)| bound == execution_id),
+        _ => true,
+    })
+}
+
+/// One action of the generation as its records leave it (I05 v5 sections 5.4 and 5.6). The last record decides
+/// everything but `sealed`, which one SEALED sets.
+struct Traced {
+    /// The last record is an ARM or a CONSUMED.
+    open: bool,
+    sealed: bool,
+    classification: Classification,
+    admitted: bool,
+}
+
+/// What a restart reads from the journal's actions and states. An action is known by its BIND (how many came before its
+/// ARM) and its number, because the numbers begin again at each BIND.
+struct Trace {
+    binds: usize,
+    actions: BTreeMap<(usize, u16), Traced>,
+    /// A CONSUMED, TERMINAL, DENIED or SEALED without an ARM since the last BIND.
+    stray: bool,
+    torn: bool,
+    /// The last recorded state.
+    state: Option<State>,
+}
+
+impl Trace {
+    fn from_journal(entries: &[Entry]) -> Trace {
+        let mut trace = Trace { binds: 0, actions: BTreeMap::new(), stray: false, torn: false, state: None };
+        for entry in entries {
+            let Entry::Record(record) = entry else {
+                trace.torn = true;
+                continue;
+            };
+            match record {
+                Record::Bind { .. } => trace.binds = trace.binds.saturating_add(1),
+                Record::Arm { action_id, .. } => {
+                    // A second ARM with the number begins the action anew.
+                    let armed =
+                        Traced { open: true, sealed: false, classification: Classification::NotForwarded, admitted: false };
+                    trace.actions.insert((trace.binds, *action_id), armed);
+                }
+                Record::Consumed { action_id } => trace.update(*action_id, true, Classification::IoAmbiguous, true),
+                Record::Denied { action_id } => trace.update(*action_id, false, Classification::NotForwarded, false),
+                Record::Terminal { action_id, classification, after_invalidation, .. } => {
+                    trace.update(*action_id, false, *classification, *after_invalidation);
+                }
+                Record::Sealed { action_id, classification, after_invalidation } => {
+                    trace.update(*action_id, false, *classification, *after_invalidation);
+                    if let Some(action) = trace.actions.get_mut(&(trace.binds, *action_id)) {
+                        action.sealed = true;
+                    }
+                }
+                Record::Invalidated { state, .. }
+                | Record::Closed { state, .. }
+                | Record::Drained { state }
+                | Record::Restarted { state } => trace.state = Some(*state),
+                _ => {}
+            }
+        }
+        trace
+    }
+
+    fn update(&mut self, id: u16, open: bool, classification: Classification, admitted: bool) {
+        match self.actions.get_mut(&(self.binds, id)) {
+            Some(action) => *action = Traced { open, sealed: action.sealed, classification, admitted },
+            None => self.stray = true,
+        }
+    }
+
+    /// Whether nothing in the records keeps the restart HELD: no torn and no stray record, and every action of the
+    /// generation terminal, sealed and not ambiguous.
+    fn settled(&self) -> bool {
+        !self.torn
+            && !self.stray
+            && self.actions.values().all(|action| {
+                !action.open && action.sealed && action.classification != Classification::IoAmbiguous
+            })
+    }
+
+    /// The actions a restart shows: those since the last BIND.
+    fn shown(&self) -> BTreeMap<u16, Action> {
+        let since = self.actions.range((self.binds, 0)..);
+        since.map(|((_, id), traced)| (*id, Action::rebuilt(*id, traced))).collect()
+    }
+}
+
 /// What a process restart derives from the journal alone (HE-002C DESIGN §8): the execution of the last BIND, whether
-/// an EXPIRED record for it follows that BIND, and every execution ID and run nonce this generation bound.
+/// an EXPIRED record for it follows that BIND, every execution ID this generation bound, its bound cases (each by its
+/// nonce and its sorted manifest digests), and the nonces for which EXPIRED is recorded (I05 v5 section 4).
+#[derive(Default)]
 struct Derived {
     bound: Option<Bound>,
     expired: bool,
     bound_ids: Vec<String>,
-    bound_nonces: Vec<String>,
+    bound_cases: Vec<(String, Vec<String>)>,
+    expired_nonces: BTreeSet<String>,
 }
 
 impl Derived {
     fn from_journal(entries: &[Entry]) -> Derived {
-        let mut derived = Derived { bound: None, expired: false, bound_ids: Vec::new(), bound_nonces: Vec::new() };
+        let mut derived = Derived::default();
         for entry in entries {
             match entry {
-                Entry::Record(Record::Bind { execution_id, run_nonce, .. }) => {
-                    derived.bound = Some(Bound { execution_id: execution_id.clone(), run_nonce: run_nonce.clone() });
+                Entry::Record(Record::Bind { execution_id, run_nonce, manifest_digests, .. }) => {
+                    derived.bound = Some(Bound {
+                        execution_id: execution_id.clone(),
+                        run_nonce: run_nonce.clone(),
+                        manifests: manifest_digests.clone(),
+                    });
                     derived.expired = false;
                     derived.bound_ids.push(execution_id.clone());
-                    derived.bound_nonces.push(run_nonce.clone());
+                    derived.bound_cases.push((run_nonce.clone(), manifest_digests.clone()));
                 }
                 Entry::Record(Record::Expired { execution_id }) => {
-                    if derived.bound.as_ref().is_some_and(|bound| bound.execution_id == *execution_id) {
+                    if let Some(bound) = derived.bound.as_ref().filter(|bound| bound.execution_id == *execution_id) {
+                        derived.expired_nonces.insert(bound.run_nonce.clone());
                         derived.expired = true;
                     }
                 }
@@ -532,7 +654,10 @@ pub struct Gate {
     last_digest: String,
     bound: Option<Bound>,
     bound_ids: Vec<String>,
-    bound_nonces: Vec<String>,
+    /// I05 v5: every case this generation bound, by its run nonce and its sorted manifest digests.
+    bound_cases: Vec<(String, Vec<String>)>,
+    /// I05 v5: the nonces for which EXPIRED is recorded.
+    expired_nonces: BTreeSet<String>,
     expired: bool,
     actions: BTreeMap<u16, Action>,
     mutation_keys: BTreeSet<MutationKey>,
@@ -568,7 +693,8 @@ impl Gate {
     }
 
     /// The I05 process restart: the gate as the stores' files leave it, restarted once (RESTARTED appended), with a
-    /// HELD floor when the journal holds an ambiguous I07 write; returns the restart's `RestartState` output.
+    /// HELD floor when the journal holds an ambiguous I07 write; returns the restart's `RestartState` output. A journal
+    /// that does not fit the configuration is refused before a record or the marker is written (`JournalMisfit`).
     pub fn open(config: Config, stores: FileStores) -> Result<(Gate, Output), GateError> {
         let floor = crate::policy_gate::write_floor(stores.entries());
         let mut gate = Gate::reopened(config, stores)?;
@@ -576,16 +702,20 @@ impl Gate {
         Ok((gate, output))
     }
 
-    /// The gate on reopened file stores, not yet restarted (PolicyGate's process restart restarts it itself).
+    /// The gate on reopened file stores, not yet restarted (PolicyGate's process restart restarts it itself). Every
+    /// process restart passes here, so here the journal is compared with the configuration (I05 v5 section 5.2).
     pub(crate) fn reopened(config: Config, stores: FileStores) -> Result<Gate, GateError> {
         if config.generation != stores.generation() {
             return Err(GateError::GenerationMismatch);
         }
+        if !fits(&config, stores.entries()) {
+            return Err(GateError::JournalMisfit);
+        }
         Gate::with_stores(config, Box::new(stores))
     }
 
-    /// A gate on `stores` without a restart: the bound execution, its expiry and this generation's bound IDs and
-    /// nonces are derived from the mirror (nothing for an empty one), the stores' earlier bindings are united into
+    /// A gate on `stores` without a restart: the bound execution, its expiry and this generation's bound IDs, cases
+    /// and expired nonces are derived from the mirror (nothing for an empty one), the stores' earlier bindings are united into
     /// the configuration's, and everything else starts as for a new generation.
     pub(crate) fn with_stores(mut config: Config, stores: Box<dyn Stores>) -> Result<Gate, GateError> {
         let schema = i05_protocol::i05_v3_schema().map_err(|error| GateError::Schema(error.0))?;
@@ -602,7 +732,8 @@ impl Gate {
             last_digest: ZERO_DIGEST.to_string(),
             bound: derived.bound,
             bound_ids: derived.bound_ids,
-            bound_nonces: derived.bound_nonces,
+            bound_cases: derived.bound_cases,
+            expired_nonces: derived.expired_nonces,
             expired: derived.expired,
             actions: BTreeMap::new(),
             mutation_keys: BTreeSet::new(),
@@ -760,88 +891,22 @@ impl Gate {
         self.failing = false;
     }
 
-    /// GATE_RESTART (M30): action statuses and the generation state are recomputed only from what the journal and
-    /// the failure marker hold; the in-memory execution data that M30 lists is left as it is.
+    /// GATE_RESTART (M30; I05 v5 section 5): what the gate knows is what the durable journal says, nothing more. The bound
+    /// execution, its expiry, the actions and the generation state are recomputed from the journal and the failure
+    /// marker. The state counts every action of the generation; the action list shows those since the last BIND.
     fn rebuild(&mut self) -> State {
-        let mut actions: BTreeMap<u16, Action> = BTreeMap::new();
-        let mut state = State::Held;
-        let mut torn = false;
-        let mut inconsistent = false;
-        for entry in self.stores.entries() {
-            let record = match entry {
-                Entry::Torn => {
-                    torn = true;
-                    continue;
-                }
-                Entry::Record(record) => record,
-            };
-            match record {
-                Record::Invalidated { state: recorded, .. }
-                | Record::Closed { state: recorded, .. }
-                | Record::Drained { state: recorded }
-                | Record::Restarted { state: recorded } => state = *recorded,
-                _ => {}
-            }
-            match record {
-                Record::Bind { .. } => actions.clear(),
-                Record::Arm { action_id, .. } => {
-                    actions.insert(*action_id, Action::rebuilt(*action_id));
-                }
-                Record::Consumed { action_id } => update(&mut actions, &mut inconsistent, *action_id, |action| {
-                    action.status = Status::Consumed;
-                    action.after_invalidation = false;
-                }),
-                Record::Invalidated { .. } | Record::Expired { .. } => {
-                    for action in actions.values_mut().filter(|action| action.status == Status::Consumed) {
-                        action.after_invalidation = true;
-                    }
-                }
-                Record::Terminal { action_id, classification, after_invalidation, .. } => {
-                    update(&mut actions, &mut inconsistent, *action_id, |action| {
-                        action.status = Status::Terminal;
-                        action.classification = Some(*classification);
-                        action.after_invalidation = *after_invalidation;
-                    })
-                }
-                Record::Denied { action_id } => update(&mut actions, &mut inconsistent, *action_id, |action| {
-                    action.status = Status::Terminal;
-                    action.classification = Some(Classification::NotForwarded);
-                }),
-                Record::Sealed { action_id, classification, after_invalidation } => {
-                    update(&mut actions, &mut inconsistent, *action_id, |action| {
-                        action.status = Status::Terminal;
-                        action.classification = Some(*classification);
-                        action.sealed = true;
-                        action.after_invalidation = *after_invalidation && *classification != Classification::NotForwarded;
-                    })
-                }
-                _ => {}
-            }
+        let entries = self.stores.entries();
+        let (derived, trace) = (Derived::from_journal(entries), Trace::from_journal(entries));
+        self.bound = derived.bound;
+        self.expired = derived.expired;
+        self.bound_ids = derived.bound_ids;
+        self.bound_cases = derived.bound_cases;
+        self.expired_nonces = derived.expired_nonces;
+        self.actions = trace.shown();
+        match trace.state {
+            Some(state @ (State::Closed | State::Invalidated)) if trace.settled() && !self.stores.marker_present() => state,
+            _ => State::Held,
         }
-        let clean = actions
-            .values()
-            .all(|action| action.settled() && action.classification != Some(Classification::IoAmbiguous));
-        for action in actions.values_mut() {
-            match action.status {
-                // Consumed but never given a TERMINAL record, so its outcome is unknown: IO_AMBIGUOUS, treated as
-                // admitted ahead of the restart (C6, base §5).
-                Status::Consumed => {
-                    action.status = Status::Terminal;
-                    action.classification = Some(Classification::IoAmbiguous);
-                    action.after_invalidation = true;
-                }
-                Status::Armed => {
-                    action.status = Status::Terminal;
-                    action.classification = Some(Classification::NotForwarded);
-                }
-                Status::Terminal => {}
-            }
-        }
-        self.actions = actions;
-        if self.stores.marker_present() || torn || inconsistent {
-            return State::Held;
-        }
-        if clean && matches!(state, State::Closed | State::Invalidated) { state } else { State::Held }
     }
 
     // ------------------------------------------------------------------------------------------ helpers
@@ -1058,7 +1123,8 @@ impl Gate {
     }
 
     fn expire(&mut self) -> Output {
-        let Some(execution_id) = self.bound.as_ref().map(|bound| bound.execution_id.clone()) else {
+        let bound = self.bound.as_ref().map(|bound| (bound.execution_id.clone(), bound.run_nonce.clone()));
+        let Some((execution_id, run_nonce)) = bound else {
             return Output::of(OutputKind::Denied(Vec::new()));
         };
         if self.expired {
@@ -1067,7 +1133,9 @@ impl Gate {
         let armed = self.armed_ids();
         self.expired = true;
         self.mark_in_flight_after_invalidation();
-        self.record(Record::Expired { execution_id });
+        if self.record(Record::Expired { execution_id }) {
+            self.expired_nonces.insert(run_nonce); // I05 v5 section 4: no further case of this nonce binds
+        }
         self.deny_armed();
         Output::of(OutputKind::Denied(self.denied_since(&armed)))
     }
@@ -1404,33 +1472,41 @@ impl Gate {
             return refused("ACTION_OUTSTANDING");
         }
         let prior = &self.config.prior;
+        let run = self.config.runs.get(&p.run_nonce);
+        let lists = run.and_then(|run| run.cases.get(&p.case_id)).map(|case| self.config.lists_of(case));
+        let bound_before = lists.as_ref().is_some_and(|(digests, _)| {
+            self.bound_cases.iter().any(|(nonce, bound)| *nonce == p.run_nonce && bound == digests)
+        });
+        // Durable across generations: a pair of run nonce and case binds once (I05 v5), an earlier generation's nonce
+        // never again.
         if self.bound_ids.contains(&p.execution_id)
-            || self.bound_nonces.contains(&p.run_nonce)
             || prior.execution_ids.contains(&p.execution_id)
+            || bound_before
             || prior.run_nonces.contains(&p.run_nonce)
         {
-            return refused("EXECUTION_REPLAY"); // durable across generations
+            return refused("EXECUTION_REPLAY");
         }
         if p.dispatch_generation != self.config.generation {
             return refused("GENERATION_MISMATCH");
         }
-        let Some(run) = self.config.runs.get(&p.run_nonce) else { return refused("UNKNOWN_BINDING") };
-        if run.binding_digest != p.binding_digest || run.case_id != p.case_id || run.request_digest != p.request_digest {
+        let (Some(run), Some((digests, identities))) = (run, lists) else { return refused("UNKNOWN_BINDING") };
+        if run.binding_digest != p.binding_digest
+            || run.cases.get(&p.case_id).is_none_or(|case| case.request_digest != p.request_digest)
+            || self.expired_nonces.contains(&p.run_nonce)
+        {
             return refused("UNKNOWN_BINDING");
         }
         if p.server_certificate_digest != run.server_certificate_digest {
             return refused("CERTIFICATE_MISMATCH");
         }
-        let mut digests = run.manifests.clone();
-        digests.sort();
-        let mut identities: Vec<String> =
-            digests.iter().filter_map(|digest| self.config.manifests.get(digest)).map(|manifest| manifest.identity()).collect();
-        identities.sort();
-        if digests.iter().any(|digest| prior.manifest_digests.contains(digest))
-            || identities.iter().any(|identity| prior.manifest_identities.contains(identity))
-        {
-            // A manifest digest, or a kind/namespace/name identity, that an earlier generation bound cannot be bound
-            // again (even under a different digest).
+        // A manifest digest, or a kind/namespace/name identity, that an earlier generation bound cannot be bound again
+        // (even under a different digest). I05 v5 looks at every case of the nonce: a run that cannot be finished should
+        // not begin.
+        let reused = run.cases.values().map(|case| self.config.lists_of(case)).any(|(digests, identities)| {
+            digests.iter().any(|digest| prior.manifest_digests.contains(digest))
+                || identities.iter().any(|identity| prior.manifest_identities.contains(identity))
+        });
+        if reused {
             return refused("MANIFEST_REUSED");
         }
         // HE-003A3 (I05 v4): a fresh observation of the named worker, here and nowhere earlier (IR5-1).
@@ -1444,18 +1520,22 @@ impl Gate {
             execution_id: p.execution_id.clone(),
             run_nonce: p.run_nonce.clone(),
             reservation_digest: p.reservation_digest,
-            manifest_digests: digests,
+            manifest_digests: digests.clone(),
             manifest_identities: identities,
         }) {
             return refused("STORAGE_FAILURE");
         }
-        self.bound = Some(Bound { execution_id: p.execution_id.clone(), run_nonce: p.run_nonce.clone() });
+        self.bound = Some(Bound {
+            execution_id: p.execution_id.clone(),
+            run_nonce: p.run_nonce.clone(),
+            manifests: digests.clone(),
+        });
         self.expired = false;
         self.actions.clear();
         self.mutation_keys.clear();
         self.created_uids.clear();
         self.bound_ids.push(p.execution_id.clone());
-        self.bound_nonces.push(p.run_nonce);
+        self.bound_cases.push((p.run_nonce, digests));
         Reply::Payload(Doc::object(vec![
             ("result", Doc::str("OK")),
             ("executionId", Doc::Str(p.execution_id)),
@@ -1479,8 +1559,8 @@ impl Gate {
         if usize::from(p.action_id) != self.actions.len().saturating_add(1) {
             return refused("ACTION_ID_OUT_OF_ORDER");
         }
-        let in_run = self.config.runs.get(&bound.run_nonce).is_some_and(|run| run.manifests.contains(&p.manifest_digest));
-        let Some(manifest) = self.config.manifests.get(&p.manifest_digest).filter(|_| in_run) else {
+        let in_case = bound.manifests.contains(&p.manifest_digest); // the bound case's only (I05 v5)
+        let Some(manifest) = self.config.manifests.get(&p.manifest_digest).filter(|_| in_case) else {
             return refused("MANIFEST_OUTSIDE_CASE");
         };
         if (p.verb == Verb::Delete) != p.recorded_uid.is_some() {
@@ -1647,6 +1727,7 @@ mod tests {
         let vectors = json::parse(VECTORS).unwrap_or(Value::Null);
         let v3 = vectors.get("configs").and_then(|configs| configs.get("ACTIVE")).cloned().unwrap_or(Value::Null);
         let Ok((config, kernel)) = crate::fake_kernel::convert_v3_config(&v3) else { panic!("ACTIVE converts") };
+        let Ok(config) = crate::fake_kernel::convert_v4_config(&config) else { panic!("ACTIVE converts to v5") };
         let observer = Box::new(crate::observation::KernelObserver::new(kernel));
         match Config::from_value(&config).map(|config| Gate::new(config).map(|gate| gate.with_observer(observer))) {
             Ok(Ok(gate)) => gate,

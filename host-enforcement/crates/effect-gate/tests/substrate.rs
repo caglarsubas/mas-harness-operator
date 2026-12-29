@@ -92,6 +92,7 @@ fn one_channel_per_generation() {
 fn after_a_process_restart_a_passed_expiry_is_fed_first_and_no_connection_is_accepted() {
     let (journal, marker) = place("substrate-restart");
     let (converted, kernel) = effect_gate::fake_kernel::convert_v3_config(&config()).expect("v4's conversion");
+    let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
     {
         let gate = PolicyGate::create(&converted, &kinds(), stores(&journal, &marker)).expect("a new generation")
             .with_observer(Box::new(effect_gate::KernelObserver::new(kernel)));
