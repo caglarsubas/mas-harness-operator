@@ -1,0 +1,74 @@
+{
+ "applyPortVectors": [
+  {
+   "id": "default-deny",
+   "identity": {
+    "apiVersion": "networking.k8s.io/v1",
+    "kind": "NetworkPolicy",
+    "name": "default-deny",
+    "namespace": "planeon-vector"
+   },
+   "manifest": {
+    "apiVersion": "networking.k8s.io/v1",
+    "kind": "NetworkPolicy",
+    "metadata": {
+     "name": "default-deny",
+     "namespace": "planeon-vector"
+    },
+    "spec": {
+     "egress": [],
+     "ingress": [],
+     "podSelector": {},
+     "policyTypes": [
+      "Egress",
+      "Ingress"
+     ]
+    }
+   },
+   "manifestDigest": "sha256:92fc525c2c0cfbab72f70aca9e3c1dd74c7b29a3c8d9ae849bfda3a09585b5bf"
+  },
+  {
+   "id": "foundation-quota",
+   "identity": {
+    "apiVersion": "v1",
+    "kind": "ResourceQuota",
+    "name": "foundation-quota",
+    "namespace": "planeon-vector"
+   },
+   "manifest": {
+    "apiVersion": "v1",
+    "kind": "ResourceQuota",
+    "metadata": {
+     "name": "foundation-quota",
+     "namespace": "planeon-vector"
+    },
+    "spec": {
+     "hard": {
+      "configmaps": "20",
+      "limits.cpu": "4",
+      "limits.memory": "8Gi",
+      "pods": "20",
+      "requests.cpu": "2",
+      "requests.memory": "4Gi",
+      "services": "10"
+     }
+    }
+   },
+   "manifestDigest": "sha256:697589ae43ca46e5a723edfb6d0dc83b127052a942be756470a6b57a8ffddd83"
+  }
+ ],
+ "basis": "Data of this repository, not a public contract. The form is that of internal/controller/foundation/plan.go; its function validateManifest took both on 2026-12-29 at commit 74ab003287add0de1887787e20e1fdae55bffc46. No API server has seen them.",
+ "checks": [
+  {
+   "expected": "the operator image runs under a user number that the platform picks, with a read-only root file system",
+   "id": "arbitrary-uid-read-only-image",
+   "state": "NOT_RUN"
+  },
+  {
+   "expected": "the labels of the restricted Pod Security level stand on the administrator's Namespace; they are read and reported, never written",
+   "id": "namespace-pod-security-labels",
+   "state": "NOT_RUN"
+  }
+ ],
+ "publicContractRule": "CON-EXT-001, SDK-EXT-001 and CONF-EXT-001 fall due if any public contract changes."
+}

@@ -1,0 +1,574 @@
+{
+ "adapter": {
+  "form": "Kubernetes server-side apply, no force, no delete",
+  "package": "internal/apply",
+  "packet": "OP-ENGINE-CONNECT-001",
+  "state": "NOT_BUILT"
+ },
+ "advisories": {
+  "due": "before the first packet that publishes the operator image",
+  "state": "NOT_ASKED"
+ },
+ "checkedVersions": [],
+ "clientServerCompatibility": {
+  "basis": "general rule in the README of k8s.io/client-go v0.36.0: what client and server have in common works, and the client cannot use what only the server has; the README's own table ends at 1.34",
+  "client": "v0.36.0",
+  "rows": [
+   {
+    "relation": "SAME_MINOR_AS_CLIENT",
+    "tested": "NOT_RUN",
+    "version": "1.36"
+   },
+   {
+    "relation": "SERVER_ONE_MINOR_NEWER",
+    "tested": "NOT_RUN",
+    "version": "1.37"
+   }
+  ]
+ },
+ "closure": {
+  "modules": [
+   {
+    "h1": "h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=",
+    "module": "github.com/beorn7/perks",
+    "version": "v1.0.1"
+   },
+   {
+    "h1": "h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=",
+    "module": "github.com/cespare/xxhash/v2",
+    "version": "v2.3.0"
+   },
+   {
+    "h1": "h1:U9qPSI2PIWSS1VwoXQT9A3Wy9MM3WgvqSxFWenqJduM=",
+    "module": "github.com/davecgh/go-spew",
+    "version": "v1.1.2-0.20180830191138-d8f796af33cc"
+   },
+   {
+    "h1": "h1:C4Bl2xDndpU6nJ4bc1jXd+uTmYPVUwkD6bFY/oTyCes=",
+    "module": "github.com/emicklei/go-restful/v3",
+    "version": "v3.13.0"
+   },
+   {
+    "h1": "h1:/8HVnzMq13/3x9TPvjG08wUGqBTmZBsCWzjTM0wiaDU=",
+    "module": "github.com/evanphx/json-patch/v5",
+    "version": "v5.9.11"
+   },
+   {
+    "h1": "h1:2Ml+OJNzbYCTzsxtv8vKSFD9PbJjmhYF14k/jKC7S9k=",
+    "module": "github.com/fsnotify/fsnotify",
+    "version": "v1.9.0"
+   },
+   {
+    "h1": "h1:NpKPmjDBgUfBms6tr6JZkTHtfFGcMKsw3eGcmD/sapM=",
+    "module": "github.com/fxamacker/cbor/v2",
+    "version": "v2.9.0"
+   },
+   {
+    "h1": "h1:CjnDlHq8ikf6E492q6eKboGOC0T8CDaOvkHCIg8idEI=",
+    "module": "github.com/go-logr/logr",
+    "version": "v1.4.3"
+   },
+   {
+    "h1": "h1:YgdVicSA9vH5RiHs9TZW5oyafXZFc6+2Vc1rr/O9oNQ=",
+    "module": "github.com/go-openapi/jsonpointer",
+    "version": "v0.21.0"
+   },
+   {
+    "h1": "h1:3sVjiK66+uXK/6oQ8xgcRKcFgQ5KXa2KvnJRumpMGbE=",
+    "module": "github.com/go-openapi/jsonreference",
+    "version": "v0.20.2"
+   },
+   {
+    "h1": "h1:vsEVJDUo2hPJ2tu0/Xc+4noaxyEffXNIs3cOULZ+GrE=",
+    "module": "github.com/go-openapi/swag",
+    "version": "v0.23.0"
+   },
+   {
+    "h1": "h1:qwTtogB15McXDaNqTZdzPJRHvaVJlAl+HVQnLmJEJxo=",
+    "module": "github.com/google/gnostic-models",
+    "version": "v0.7.0"
+   },
+   {
+    "h1": "h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=",
+    "module": "github.com/google/uuid",
+    "version": "v1.6.0"
+   },
+   {
+    "h1": "h1:vlS4z54oSdjm0bgjRigI+G1HpF+tI+9rE5LLzOg8HmY=",
+    "module": "github.com/josharian/intern",
+    "version": "v1.0.0"
+   },
+   {
+    "h1": "h1:PV8peI4a0ysnczrg+LtxykD8LfKY9ML6u2jnxaEnrnM=",
+    "module": "github.com/json-iterator/go",
+    "version": "v1.1.12"
+   },
+   {
+    "h1": "h1:UGYAvKxe3sBsEDzO8ZeWOSlIQfWFlxbzLZe7hwFURr0=",
+    "module": "github.com/mailru/easyjson",
+    "version": "v0.7.7"
+   },
+   {
+    "h1": "h1:TRLaZ9cD/w8PVh93nsPXa1VrQ6jlwL5oN8l14QlcNfg=",
+    "module": "github.com/modern-go/concurrent",
+    "version": "v0.0.0-20180306012644-bacd9c7ef1dd"
+   },
+   {
+    "h1": "h1:W5t00kpgFdJifH4BDsTlE89Zl93FEloxaWZfGcifgq8=",
+    "module": "github.com/modern-go/reflect2",
+    "version": "v1.0.3-0.20250322232337-35a7c28c31ee"
+   },
+   {
+    "h1": "h1:C3w9PqII01/Oq1c1nUAm88MOHcQC9l5mIlSMApZMrHA=",
+    "module": "github.com/munnerz/goautoneg",
+    "version": "v0.0.0-20191010083416-a7dc8b61c822"
+   },
+   {
+    "h1": "h1:Jamvg5psRIccs7FGNTlIRMkT8wgtp5eCXdBlqhYGL6U=",
+    "module": "github.com/pmezard/go-difflib",
+    "version": "v1.0.1-0.20181226105442-5d4384ee4fb2"
+   },
+   {
+    "h1": "h1:Je96obch5RDVy3FDMndoUsjAhG5Edi49h0RJWRi/o0o=",
+    "module": "github.com/prometheus/client_golang",
+    "version": "v1.23.2"
+   },
+   {
+    "h1": "h1:oBsgwpGs7iVziMvrGhE53c/GrLUsZdHnqNwqPLxwZyk=",
+    "module": "github.com/prometheus/client_model",
+    "version": "v0.6.2"
+   },
+   {
+    "h1": "h1:pIgK94WWlQt1WLwAC5j2ynLaBRDiinoAb86HZHTUGI4=",
+    "module": "github.com/prometheus/common",
+    "version": "v0.67.5"
+   },
+   {
+    "h1": "h1:zUMhqEW66Ex7OXIiDkll3tl9a1ZdilUOd/F6ZXw4Vws=",
+    "module": "github.com/prometheus/procfs",
+    "version": "v0.19.2"
+   },
+   {
+    "h1": "h1:9exaQaMOCwffKiiiYk6/BndUBv+iRViNW+4lEMi0PvY=",
+    "module": "github.com/spf13/pflag",
+    "version": "v1.0.9"
+   },
+   {
+    "h1": "h1:qLwI1I70+NjRFUR3zs1JPUCgaCXSh3SW62uAKT1mSBM=",
+    "module": "github.com/x448/float16",
+    "version": "v0.8.4"
+   },
+   {
+    "h1": "h1:6gvOSjQoTB3vt1l+CU+tSyi/HOjfOjRLJ4YwYZGwRO0=",
+    "module": "go.yaml.in/yaml/v2",
+    "version": "v2.4.3"
+   },
+   {
+    "h1": "h1:tfq32ie2Jv2UxXFdLJdh3jXuOzWiL1fo0bu/FbuKpbc=",
+    "module": "go.yaml.in/yaml/v3",
+    "version": "v3.0.4"
+   },
+   {
+    "h1": "h1:eeHFmOGUTtaaPSGNmjBKpbng9MulQsJURQUAfUwY++o=",
+    "module": "golang.org/x/net",
+    "version": "v0.49.0"
+   },
+   {
+    "h1": "h1:hqK/t4AKgbqWkdkcAeI8XLmbK+4m4G5YeQRrmiotGlw=",
+    "module": "golang.org/x/oauth2",
+    "version": "v0.34.0"
+   },
+   {
+    "h1": "h1:vV+1eWNmZ5geRlYjzm2adRgW2/mcpevXNg50YZtPCE4=",
+    "module": "golang.org/x/sync",
+    "version": "v0.19.0"
+   },
+   {
+    "h1": "h1:DBZZqJ2Rkml6QMQsZywtnjnnGvHza6BTfYFWY9kjEWQ=",
+    "module": "golang.org/x/sys",
+    "version": "v0.40.0"
+   },
+   {
+    "h1": "h1:RclSuaJf32jOqZz74CkPA9qFuVTX7vhLlpfj/IGWlqY=",
+    "module": "golang.org/x/term",
+    "version": "v0.39.0"
+   },
+   {
+    "h1": "h1:B3njUFyqtHDUI5jMn1YIr5B0IE2U0qck04r6d4KPAxE=",
+    "module": "golang.org/x/text",
+    "version": "v0.33.0"
+   },
+   {
+    "h1": "h1:MRx4UaLrDotUKUdCIqzPC48t1Y9hANFKIRpNx+Te8PI=",
+    "module": "golang.org/x/time",
+    "version": "v0.14.0"
+   },
+   {
+    "h1": "h1:Ci3iUJyx9UeRx7CeFN8ARgGbkESwJK+KB9lLcWxY/Zw=",
+    "module": "gomodules.xyz/jsonpatch/v2",
+    "version": "v2.4.0"
+   },
+   {
+    "h1": "h1:+5/Sw3GsDNlEmu7TfklWKPdQ0Ykja5VEmq2i817+jbI=",
+    "module": "google.golang.org/protobuf",
+    "version": "v1.36.12-0.20260120151049-f2248ac996af"
+   },
+   {
+    "h1": "h1:czT3CmqEaQ1aanPc5SdlgQrrEIb8w/wwCvWWnfEbYzo=",
+    "module": "gopkg.in/evanphx/json-patch.v4",
+    "version": "v4.13.0"
+   },
+   {
+    "h1": "h1:73M5CoZyi3ZLMOyDlQh031Cx6N9NDJ2Vvfl76EDAgDc=",
+    "module": "gopkg.in/inf.v0",
+    "version": "v0.9.1"
+   },
+   {
+    "h1": "h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=",
+    "module": "gopkg.in/yaml.v3",
+    "version": "v3.0.1"
+   },
+   {
+    "h1": "h1:SgqDhZzHdOtMk40xVSvCXkP9ME0H05hPM3p9AB1kL80=",
+    "module": "k8s.io/api",
+    "version": "v0.36.0"
+   },
+   {
+    "h1": "h1:Wt7E8J+VBCbj4FjiBfDTK/neXDDjyJVJc7xfuOHImZ0=",
+    "module": "k8s.io/apiextensions-apiserver",
+    "version": "v0.36.0"
+   },
+   {
+    "h1": "h1:jZyPzhd5Z+3h9vJLt0z9XdzW9VzNzWAUw+P1xZ9PXtQ=",
+    "module": "k8s.io/apimachinery",
+    "version": "v0.36.0"
+   },
+   {
+    "h1": "h1:pOYi7C4RHChYjMiHpZSpSbIM6ZxVbRXBy7CuiIwqA3c=",
+    "module": "k8s.io/client-go",
+    "version": "v0.36.0"
+   },
+   {
+    "h1": "h1:Tf+J3AH7xnUzZyVVXhTgGhEKnFqye14aadWv7bzXdzc=",
+    "module": "k8s.io/klog/v2",
+    "version": "v2.140.0"
+   },
+   {
+    "h1": "h1:xCeOEAOoGYl2jnJoHkC3hkbPJgdATINPMAxaynU2Ovg=",
+    "module": "k8s.io/kube-openapi",
+    "version": "v0.0.0-20260317180543-43fb72c5454a"
+   },
+   {
+    "h1": "h1:AZYQSJemyQB5eRxqcPky+/7EdBj0xi3g0ZcxxJ7vbWU=",
+    "module": "k8s.io/utils",
+    "version": "v0.0.0-20260210185600-b8788abfbbc2"
+   },
+   {
+    "h1": "h1:miPEwrmirImAvgME1L9qebGHrOnGJoVmVdtOU9fRfo4=",
+    "module": "sigs.k8s.io/controller-runtime",
+    "version": "v0.24.1"
+   },
+   {
+    "h1": "h1:IpInykpT6ceI+QxKBbEflcR5EXP7sU1kvOlxwZh5txg=",
+    "module": "sigs.k8s.io/json",
+    "version": "v0.0.0-20250730193827-2d320260d730"
+   },
+   {
+    "h1": "h1:JfjMILfT8A6RbawdsK2JXGBR5AQVfd+9TbzrlneTyrU=",
+    "module": "sigs.k8s.io/randfill",
+    "version": "v1.0.0"
+   },
+   {
+    "h1": "h1:kwVWMx5yS1CrnFWA/2QHyRVJ8jM6dBA80uLmm0wJkk8=",
+    "module": "sigs.k8s.io/structured-merge-diff/v6",
+    "version": "v6.3.2"
+   },
+   {
+    "h1": "h1:G8fkbMSAFqgEFgh4b1wmtzDnioxFCUgTZhlbj5P9QYs=",
+    "module": "sigs.k8s.io/yaml",
+    "version": "v1.6.0"
+   }
+  ],
+  "newestModuleTime": "2026-05-11T18:05:52Z",
+  "newestModuleTimeBasis": "version time of sigs.k8s.io/controller-runtime v0.24.1 in the pinned module cache, which is upstream's commit time"
+ },
+ "closureCustody": "UPSTREAM_PINNED",
+ "clusterBinariesCustody": "TENANT_ATTESTED_PINNED",
+ "gateMeanings": {
+  "asks": {
+   "G1": "Publish exact owner packet and public-contract compatibility; preserve all existing predecessors and source locks.",
+   "G2": "Pin provider version, image/package and transitive offline assets; component licenses, model/dataset rights, SBOM, notices, signatures and vulnerabilities pass review.",
+   "G3": "Build a thin adapter using released interfaces; compare real pinned-package behavior to contract vectors. Fake surfaces do not qualify an upstream.",
+   "G4": "Verify built-in managed, external attachment and custom modes separately. Existing external systems are never provisioned, migrated, upgraded or deleted by attachment.",
+   "G5": "Prove denied egress, no hosted API/key/download/telemetry/license check and no incremental billing on existing authorized capacity.",
+   "G6": "Independently test tenant isolation, policy failure, permission escalation, cancellation, stale state and domain/data readiness.",
+   "G7": "Qualify exact Linux profile and selected bundle offline install, restart, outage, upgrade, export/reindex, data migration and recovery. macOS source tests are not Linux evidence.",
+   "G8": "Keep source, CI, merge, artifact, deployment, runtime, assurance and tenant acceptance separate; only exact capability/version/mode/environment evidence satisfies a release floor."
+  },
+  "closureG2": "The licences, the notices and the parts list are recorded. Signatures and known security faults are not reviewed, so the gate as a whole is not passed.",
+  "source": {
+   "atCommit": "0be0eb99939409042d6658fd0b5b5eff4f1b2625",
+   "member": "commonGates",
+   "path": "architecture/research-adoption.json",
+   "repository": "harness-onion",
+   "sha256": "18dadbbe9aa29b69d18b9ded27e27f6057cf03b437190d14477b2c6908dbc5d5"
+  },
+  "states": {
+   "NOT_RUN": "The check has not been run.",
+   "OPEN": "Not recorded yet.",
+   "PARTIAL": "A part is recorded; the rest is named OPEN.",
+   "RECORDED": "The facts are written in these files. It does not mean that the gate is passed.",
+   "RECORDED_BY_REFERENCE": "The facts stand in another file, which is named here."
+  }
+ },
+ "gates": {
+  "G1": {
+   "closure": "RECORDED",
+   "clusterBinaries": "RECORDED_BY_REFERENCE"
+  },
+  "G2": {
+   "closure": {
+    "casesOf": "LICENCES.json",
+    "licencesRecordedOnlyIfEveryCaseIs": [
+     "ACCEPTED_BY_OWNER",
+     "COVERED"
+    ],
+    "open": [
+     "signatures",
+     "known security faults"
+    ],
+    "recorded": [
+     "licences",
+     "notices",
+     "parts list"
+    ],
+    "state": "PARTIAL"
+   },
+   "clusterBinaries": "OPEN"
+  },
+  "G3": "NOT_RUN",
+  "G4": "NOT_RUN",
+  "G5": "NOT_RUN",
+  "G6": "NOT_RUN",
+  "G7": "NOT_RUN",
+  "G8": "RECORDED"
+ },
+ "interfaces": {
+  "atCommit": "74ab003287add0de1887787e20e1fdae55bffc46",
+  "rows": [
+   {
+    "group": "apiextensions.k8s.io",
+    "kinds": [
+     "CustomResourceDefinition"
+    ],
+    "source": "config/crd/harness.planeon.ai_harnessinstallations.yaml",
+    "use": "CHART_OBJECT",
+    "version": "v1"
+   },
+   {
+    "group": "apps",
+    "kinds": [
+     "Deployment"
+    ],
+    "source": "config/manager/manager.yaml",
+    "use": "CHART_OBJECT",
+    "version": "v1"
+   },
+   {
+    "group": "rbac.authorization.k8s.io",
+    "kinds": [
+     "Role"
+    ],
+    "source": "config/rbac/role.yaml",
+    "use": "CHART_OBJECT",
+    "version": "v1"
+   },
+   {
+    "group": "rbac.authorization.k8s.io",
+    "kinds": [
+     "RoleBinding"
+    ],
+    "source": "config/rbac/role_binding.yaml",
+    "use": "CHART_OBJECT",
+    "version": "v1"
+   },
+   {
+    "group": "core",
+    "kinds": [
+     "ServiceAccount"
+    ],
+    "source": "config/rbac/service_account.yaml",
+    "use": "CHART_OBJECT",
+    "version": "v1"
+   },
+   {
+    "group": "batch",
+    "kinds": [
+     "Job"
+    ],
+    "source": "deploy/helm/bundle-verifier/templates/resources.yaml",
+    "use": "CHART_OBJECT",
+    "version": "v1"
+   },
+   {
+    "group": "core",
+    "kinds": [
+     "ServiceAccount"
+    ],
+    "source": "deploy/helm/bundle-verifier/templates/resources.yaml",
+    "use": "CHART_OBJECT",
+    "version": "v1"
+   },
+   {
+    "group": "networking.k8s.io",
+    "kinds": [
+     "NetworkPolicy"
+    ],
+    "source": "deploy/helm/bundle-verifier/templates/resources.yaml",
+    "use": "CHART_OBJECT",
+    "version": "v1"
+   },
+   {
+    "group": "apps",
+    "kinds": [
+     "Deployment"
+    ],
+    "source": "deploy/helm/operator/templates/resources.yaml",
+    "use": "CHART_OBJECT",
+    "version": "v1"
+   },
+   {
+    "group": "core",
+    "kinds": [
+     "Service",
+     "ServiceAccount"
+    ],
+    "source": "deploy/helm/operator/templates/resources.yaml",
+    "use": "CHART_OBJECT",
+    "version": "v1"
+   },
+   {
+    "group": "rbac.authorization.k8s.io",
+    "kinds": [
+     "Role",
+     "RoleBinding"
+    ],
+    "source": "deploy/helm/operator/templates/resources.yaml",
+    "use": "CHART_OBJECT",
+    "version": "v1"
+   },
+   {
+    "group": "coordination.k8s.io",
+    "kinds": [
+     "Lease"
+    ],
+    "source": "config/rbac/role.yaml",
+    "use": "OPERATOR_RIGHT",
+    "version": "v1"
+   },
+   {
+    "group": "core",
+    "kinds": [
+     "Event"
+    ],
+    "source": "config/rbac/role.yaml",
+    "use": "OPERATOR_RIGHT",
+    "version": "v1"
+   },
+   {
+    "group": "harness.planeon.ai",
+    "kinds": [
+     "HarnessInstallation",
+     "HarnessInstallation/finalizers",
+     "HarnessInstallation/status"
+    ],
+    "source": "config/rbac/role.yaml",
+    "use": "OPERATOR_RIGHT",
+    "version": "v1alpha1"
+   },
+   {
+    "group": "core",
+    "kinds": [
+     "ConfigMap",
+     "LimitRange",
+     "ResourceQuota",
+     "ServiceAccount"
+    ],
+    "source": "internal/controller/foundation/plan.go",
+    "use": "PLAN_KIND",
+    "version": "v1"
+   },
+   {
+    "group": "networking.k8s.io",
+    "kinds": [
+     "NetworkPolicy"
+    ],
+    "source": "internal/controller/foundation/plan.go",
+    "use": "PLAN_KIND",
+    "version": "v1"
+   },
+   {
+    "group": "rbac.authorization.k8s.io",
+    "kinds": [
+     "Role",
+     "RoleBinding"
+    ],
+    "source": "internal/controller/foundation/plan.go",
+    "use": "PLAN_KIND",
+    "version": "v1"
+   }
+  ]
+ },
+ "open": [
+  {
+   "settledBy": "a read of upstream's release pages",
+   "state": "NOT_READ",
+   "what": "until when Kubernetes repairs 1.36 and 1.37"
+  },
+  {
+   "settledBy": "a read of upstream's source at 1.36 and 1.37.1, then the check of OP-ENGINE-CONNECT-001",
+   "state": "NOT_READ",
+   "what": "whether the API server looks at the object's name when an apply creates it, on 1.36 and on 1.37; the adapter is to have rights for named objects only"
+  },
+  {
+   "settledBy": "the check of OP-ENGINE-CONNECT-001, once for each version",
+   "state": "NOT_RUN",
+   "what": "whether the operator works against an API server of 1.36 and of 1.37"
+  },
+  {
+   "settledBy": "a read of the Go vulnerability index",
+   "state": "NOT_READ",
+   "what": "known security faults of the 52 modules"
+  },
+  {
+   "settledBy": "a licence review of Go 1.26.7 and a read of the Go vulnerability index",
+   "state": "NOT_READ",
+   "what": "licence texts and known security faults of Go's standard library and runtime, Go 1.26.7"
+  },
+  {
+   "settledBy": "an answer of the owner",
+   "state": "NOT_DECIDED",
+   "what": "when a newer version is supported and when 1.36 is dropped"
+  }
+ ],
+ "qualificationProfile": {
+  "id": "SEALED_SINGLE_NODE_CONTROL_PLANE_V1",
+  "kubernetesVersion": "v1.37.1",
+  "reference": {
+   "path": "architecture/backend-distribution/selection.json",
+   "repository": "harness-onion",
+   "sha256Prefix": "e6750f20"
+  }
+ },
+ "quarantine": {
+  "minimumDays": 7,
+  "policyItem": "SUPPLY-QUARANTINE-001",
+  "source": "OWNER_DECISION"
+ },
+ "supportedVersions": [
+  "1.36",
+  "1.37"
+ ],
+ "supportedVersionsBasis": "owner's answer of 2026-12-27; supported is the owner's word, checked is said only after a check has passed on that version",
+ "upstream": "kubernetes/kubernetes"
+}

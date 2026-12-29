@@ -1,0 +1,43 @@
+{
+ "advisories": {
+  "due": "before the first packet that publishes the operator image",
+  "state": "NOT_ASKED"
+ },
+ "artifacts": [
+  {
+   "bytes": 61669138,
+   "meaning": "a build tool: the repository mas-harness-distribution renders its charts with it on a Mac and pins it in its work order DIST-004; it is in no product",
+   "platform": "darwin/arm64",
+   "role": "R11_RENDER_TOOL_ON_MAC",
+   "sha256": "87c4f99aa4edc63a5536838123680bece0e63c51019e515b122ba27f6276a3c9",
+   "source": "DIST-004"
+  }
+ ],
+ "gateMeanings": "adoption/kubernetes/PROVIDER.json, member gateMeanings; G1 is PARTIAL because the source commit is read from the installed program and is not yet confirmed against upstream's tag",
+ "gates": {
+  "G1": "PARTIAL",
+  "G2": "OPEN",
+  "G3": "NOT_RUN",
+  "G4": "NOT_RUN",
+  "G5": "NOT_RUN",
+  "G6": "NOT_RUN",
+  "G7": "NOT_RUN",
+  "G8": "RECORDED"
+ },
+ "linkedModules": {
+  "count": 106,
+  "licenceReview": "OPEN"
+ },
+ "linuxAmd64": "OPEN",
+ "quarantine": {
+  "minimumDays": 7,
+  "policyItem": "SUPPLY-QUARANTINE-001",
+  "source": "OWNER_DECISION"
+ },
+ "signature": "OPEN",
+ "sourceCommit": "06468084e85c244c712834933d25ea232a4c2093",
+ "sourceCommitBasis": "BINARY_BUILD_RECORD",
+ "sourceCommitTime": "2026-05-06T04:06:02Z",
+ "upstream": "helm/helm",
+ "version": "4.2.0"
+}
