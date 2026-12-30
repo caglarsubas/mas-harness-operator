@@ -49,6 +49,7 @@ fn random_event_sequences_never_panic() {
         let name = ["ACTIVE", "INSPECTING", "LATER"][round % 3];
         let config_value = field(configs, name);
         let (converted, kernel) = effect_gate::fake_kernel::convert_v3_config(config_value).expect("v4's conversion");
+        let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
         let observer = Box::new(effect_gate::KernelObserver::new(kernel));
         let mut gate = Gate::new(Config::from_value(&converted).expect("config")).expect("gate").with_observer(observer);
         for _ in 0..rng.below(80) {

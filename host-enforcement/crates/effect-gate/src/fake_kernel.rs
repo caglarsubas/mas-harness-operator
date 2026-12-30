@@ -1,6 +1,6 @@
 //! The fake kernel and v4's conversion (HE-003A3 DESIGN sections 3 and 5; owner decision Q-A3-2 (a)): test support,
 //! pure (no system call), public so effect-gate's and gate-tls's tests share one implementation. `tools/gate.py` keeps
-//! this module's name and its two names out of every other linked source (only `lib.rs`'s `pub mod` and the strict
+//! this module's name and its three names out of every other linked source (only `lib.rs`'s `pub mod` and the strict
 //! `#[cfg(test)] mod tests` blocks may name them), and this file defines no other type, alias, re-export or wrapper.
 //!
 //! - [`FakeKernel`] implements the observation's four kernel calls over the I05 v4 vectors' process table (pid, start
@@ -20,6 +20,8 @@
 //!   v4 model: the configuration without `observedWorkers`, and a fake kernel whose probe-worker leaf holds each listed
 //!   (pid, start ticks) pair as a live process. A pid is a `pid_t` of at least 1 here (R10-defined; the model takes any
 //!   positive integer).
+//! - [`convert_v4_config`] is v5's conversion of a v4 configuration (HE-003A4, I05 v5 README section 2): each run nonce
+//!   gets one case with the run's case ID, request digest and manifests. It sorts, drops and repairs nothing.
 //!
 //! Every `RefCell` borrow is `try_borrow` or `try_borrow_mut`; a failed borrow fails the call closed.
 
@@ -45,6 +47,9 @@ const RACE: &str = "unknown observation race";
 
 /// R10-defined: what the conversion refuses.
 const NOT_V3: &str = "a v3 configuration holds observedWorkers as a list of [pid, startTicks] integer pairs";
+
+/// R10-defined: what the conversion to v5 refuses.
+const NOT_V4: &str = "a v4 configuration holds a caseId, a requestDigest and manifests in every run";
 
 /// The errnos of an injected failure (each step's own, none of them ENOENT or ESRCH).
 const EIO: i32 = 5;
@@ -373,4 +378,29 @@ pub fn convert_v3_config(config: &Value) -> Result<(Value, FakeKernel), String> 
         kernel.spawn(Some(pid), Some(start), Some(&leaf))?;
     }
     Ok((Value::Object(rest), kernel))
+}
+
+/// v5's conversion of a v4 configuration (see the module documentation); a v3 one goes through [`convert_v3_config`]
+/// first.
+pub fn convert_v4_config(config: &Value) -> Result<Value, String> {
+    let refused = || NOT_V4.to_string();
+    let mut root = config.as_object().ok_or_else(refused)?.clone();
+    let mut runs = Object::new();
+    for (nonce, run) in root.get("runs").and_then(Value::as_object).ok_or_else(refused)?.iter() {
+        let mut run = run.as_object().ok_or_else(refused)?.clone();
+        let mut take = |key: &str| run.remove(&JStr::new(key)).ok_or_else(refused);
+        let case_id = match &take("caseId")? {
+            Value::Str(case_id) => case_id.clone(),
+            _ => return Err(refused()),
+        };
+        let mut case = Object::new();
+        case.insert(JStr::new("requestDigest"), take("requestDigest")?);
+        case.insert(JStr::new("manifests"), take("manifests")?);
+        let mut cases = Object::new();
+        cases.insert(case_id, Value::Object(case));
+        run.insert(JStr::new("cases"), Value::Object(cases));
+        runs.insert(nonce.clone(), Value::Object(run));
+    }
+    root.insert(JStr::new("runs"), Value::Object(runs));
+    Ok(Value::Object(root))
 }

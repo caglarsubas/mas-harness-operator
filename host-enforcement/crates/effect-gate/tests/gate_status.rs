@@ -66,8 +66,19 @@ fn all_statuses_are_distinct_and_non_zero() {
     sorted.dedup();
     assert_eq!(sorted.len(), all.len(), "a status is shared: {all:?}");
     assert!(!all.contains(&0), "the loop has no normal end, so no status is 0");
-    assert_eq!(STAGES, [2, 11, 12, 13, 20, 21, 22, 23, 24, 25, 26]);
+    assert_eq!(STAGES, [2, 11, 12, 13, 20, 21, 22, 23, 24, 25, 26, 27]);
     assert_eq!((status::NOT_LINUX, status::CONFIG_READ, status::CONFIG_SIGNATURE, status::CONFIG_CHECK), (2, 11, 12, 13));
     assert_eq!((status::CREDENTIALS, status::TLS_SETUP, status::STORES, status::GATE, status::SOCKETS, status::SUBSTRATE),
                (20, 21, 22, 23, 24, 25));
+}
+
+/// HE-003A4 (I05 v5 section 5.1): the number alone says that a journal record did not fit.
+#[test]
+fn only_a_misfit_journal_gets_27() {
+    use effect_gate::{ConfigError, GateError, PolicyGateError};
+    assert_eq!(status::gate_open(&PolicyGateError::Gate(GateError::JournalMisfit)), 27);
+    for error in [PolicyGateError::Gate(GateError::NotFresh), PolicyGateError::Gate(GateError::GenerationMismatch),
+                  PolicyGateError::Config(ConfigError(String::new())), PolicyGateError::Schema(String::new())] {
+        assert_eq!(status::gate_open(&error), status::GATE, "{error:?}");
+    }
 }

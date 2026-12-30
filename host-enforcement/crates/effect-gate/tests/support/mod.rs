@@ -181,6 +181,7 @@ pub fn base_event(event: &Value, context: &str) -> Event {
 /// Replays one event list on a fresh gate.
 pub fn replay(config_value: &Value, events: &[Value], mode: Mode, context: &str) -> Replay {
     let (converted, kernel) = convert_v3_config(config_value).unwrap_or_else(|error| panic!("{context}: not v3: {error}"));
+    let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
     let config = Config::from_value(&converted).unwrap_or_else(|error| panic!("{context}: config refused: {error:?}"));
     let mut gate = Gate::new(config).expect("gate").with_observer(Box::new(KernelObserver::new(kernel)));
     let schema = i05_protocol::i05_v3_schema().expect("schema");

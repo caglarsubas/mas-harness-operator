@@ -20,6 +20,12 @@
 //! (vector C01), a `GateConfigError::Gate`. Every other member is unchanged; gate-tls's signing domain is `FORMAT`, so
 //! it follows (R83), and a v2 document is refused as another format. No signed document exists to migrate (the signer
 //! key stays empty until HE-008).
+//!
+//! HE-003A4 (I05 v5, README section 2): format v4. `gate.runs.<nonce>` holds `bindingDigest`, `serverCertificateDigest`
+//! and `cases`; the I05 `Config` checks that form and gives its text. Two checks are this program's own: no manifest of
+//! the signed profile has an identity with an empty part or a `/` in one (its BIND record would count as torn at the
+//! next start), and no two runs share a binding digest. There is still one lifetime and one server certificate for each
+//! run nonce, whatever its cases, and at most 32 manifests in the whole document.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,8 +38,8 @@ use crate::policy_gate::{PolicyGate, PolicyGateError};
 use crate::substrate::Lifetimes;
 
 /// The configuration format; a binary accepts exactly this one, and gate-tls's domain prefix changes with it (v2 since
-/// HE-003A2's `enrolledWriter`, v3 since HE-003A3's `gate` without `observedWorkers`).
-pub const FORMAT: &str = "planeon.effect-gate-config/v3";
+/// HE-003A2's `enrolledWriter`, v3 since HE-003A3's `gate` without `observedWorkers`, v4 since HE-003A4's `cases`).
+pub const FORMAT: &str = "planeon.effect-gate-config/v4";
 
 /// The deepest nesting accepted (an empty object or array counts 1).
 pub const MAX_DEPTH: usize = 16;
@@ -279,9 +285,13 @@ impl GateConfig {
             if entry.get("size").and_then(Value::as_int).and_then(json::Int::to_u64).is_none_or(|size| size > MAX_MANIFEST_BYTES) {
                 return check("a gate.manifests size is above 16,384 bytes (R48)".to_string());
             }
+            let part = |name: &str| entry.get(name).and_then(Value::as_str).is_some_and(|part| !part.is_empty() && !part.contains('/'));
+            if !part("namespace") || !part("name") {
+                return check("a gate.manifests identity has an empty part or a / in one (I05 v5)".to_string());
+            }
         }
         let runs = closed_entries(members.get("runs"), "gate.runs")?;
-        let mut certificates = BTreeSet::new();
+        let (mut certificates, mut bindings) = (BTreeSet::new(), BTreeSet::new());
         for (_, run) in runs.iter() {
             let digest = run.get("serverCertificateDigest").and_then(Value::as_str).unwrap_or_default();
             if !is_digest(digest) {
@@ -289,6 +299,9 @@ impl GateConfig {
             }
             if !certificates.insert(digest) {
                 return check("two runs carry the same serverCertificateDigest".to_string());
+            }
+            if !bindings.insert(run.get("bindingDigest").and_then(Value::as_str).unwrap_or_default()) {
+                return check("two runs carry the same bindingDigest (I05 v5)".to_string());
             }
         }
         let lifetimes = lifetimes(root.get("lifetimes"), runs)?;

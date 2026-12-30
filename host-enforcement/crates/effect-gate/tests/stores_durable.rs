@@ -434,7 +434,8 @@ fn with(config: &Value, key: &str, member: Value) -> Value {
 }
 
 fn typed(config: &Value) -> Config {
-    Config::from_value(&effect_gate::fake_kernel::convert_v3_config(config).expect("v4's conversion").0).expect("configuration")
+    let (v4, _) = effect_gate::fake_kernel::convert_v3_config(config).expect("v4's conversion");
+    Config::from_value(&effect_gate::fake_kernel::convert_v4_config(&v4).expect("v5's conversion")).expect("configuration")
 }
 
 fn event(kind: &str) -> Value {
@@ -571,6 +572,7 @@ fn stores_must_belong_to_the_configured_generation() {
     let kinds = load(policy_support::KINDS);
     let (writer_config, _) =
         effect_gate::fake_kernel::convert_v3_config(field(field(&i07, "configs"), "ACTIVE")).expect("v4's conversion");
+    let writer_config = effect_gate::fake_kernel::convert_v4_config(&writer_config).expect("v5's conversion");
     assert!(matches!(PolicyGate::create(&writer_config, &kinds, place.stores("gen-x", None)),
                      Err(PolicyGateError::Gate(GateError::GenerationMismatch))));
     place.remove();

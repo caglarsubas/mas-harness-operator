@@ -64,17 +64,31 @@ pub fn merged(base: &Value, members: &Value) -> Value {
     Value::Object(object)
 }
 
-/// A v4 configuration split: its `kernel` member to the fake kernel's builder, the rest to `Config`, which answers
-/// first (C01 before the kernel table, as the model orders them).
+/// A v4 configuration split: its `kernel` member to the fake kernel's builder, the rest, converted to v5's form (I05
+/// v5: what v4 refuses is refused with the same text), to `Config`, which answers first (C01 before the kernel table, as
+/// the model orders them).
 pub fn split(config: &Value) -> Result<(Config, FakeKernel), String> {
     let mut rest = config.as_object().expect("a configuration object").clone();
     let table = rest.remove(&JStr::new("kernel"));
-    let config = Config::from_value(&Value::Object(rest)).map_err(|error| error.message().to_string())?;
+    let rest = effect_gate::fake_kernel::convert_v4_config(&Value::Object(rest))?;
+    let config = Config::from_value(&rest).map_err(|error| error.message().to_string())?;
     let kernel = FakeKernel::from_table(table.as_ref())?;
     Ok((config, kernel))
 }
 
-/// A replay of a v4 transcript with the gate's log and its fake kernel.
+/// A v5 configuration split the same way, not converted. The model's order (I05 v5): a static worker list, then the
+/// kernel table, then the rest, so the table answers before `runs` does.
+pub fn split_v5(config: &Value) -> Result<(Config, FakeKernel), String> {
+    let mut rest = config.as_object().expect("a configuration object").clone();
+    let table = rest.remove(&JStr::new("kernel"));
+    if rest.get("observedWorkers").is_none() {
+        FakeKernel::from_table(table.as_ref())?;
+    }
+    let config = Config::from_value(&Value::Object(rest)).map_err(|error| error.message().to_string())?;
+    Ok((config, FakeKernel::from_table(table.as_ref())?))
+}
+
+/// A replay of a v4 or v5 transcript with the gate's log and its fake kernel.
 pub struct Observed {
     pub replay: Replay,
     pub log: Vec<Logged>,
@@ -93,7 +107,13 @@ pub fn empty() -> Value {
 /// builds them, the fake kernel's model-only events on the shared kernel (output `{}`), any other through
 /// `base_event`. A BIND answered WORKER_NOT_OBSERVED must leave the whole snapshot unchanged (I05 v4 rule 4).
 pub fn replay_v4(config_value: &Value, events: &[Value], mode: Mode, context: &str) -> Observed {
-    let (config, kernel) = split(config_value).unwrap_or_else(|error| panic!("{context}: configuration refused: {error}"));
+    let split = split(config_value).unwrap_or_else(|error| panic!("{context}: configuration refused: {error}"));
+    replay_observed(split, config_value, events, mode, context)
+}
+
+/// `replay_v4` for a configuration that is split already.
+pub fn replay_observed((config, kernel): (Config, FakeKernel), config_value: &Value, events: &[Value], mode: Mode,
+                       context: &str) -> Observed {
     let mut gate = Gate::new(config).expect("gate").with_observer(Box::new(KernelObserver::new(kernel.clone())));
     let schema = i05_protocol::i05_v3_schema().expect("schema");
     let refusal = json::parse(NOT_OBSERVED).expect("the refusal parses");

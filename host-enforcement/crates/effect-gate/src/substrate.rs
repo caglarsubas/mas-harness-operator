@@ -1169,6 +1169,7 @@ mod tests {
         let vectors = json::parse(VECTORS).unwrap_or(json::Value::Null);
         let v3 = vectors.get("configs").and_then(|configs| configs.get("ACTIVE")).cloned().unwrap_or(json::Value::Null);
         let Ok((config, kernel)) = crate::fake_kernel::convert_v3_config(&v3) else { panic!("ACTIVE converts") };
+        let Ok(config) = crate::fake_kernel::convert_v4_config(&config) else { panic!("ACTIVE converts to v5") };
         let kinds = json::parse(KINDS).unwrap_or(json::Value::Null);
         let observer = Box::new(crate::observation::KernelObserver::new(kernel));
         let gate = match PolicyGate::new(&config, &kinds).map(|gate| gate.with_observer(observer)) {

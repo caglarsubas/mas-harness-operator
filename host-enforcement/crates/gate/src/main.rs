@@ -10,9 +10,9 @@
 //! 4. after the seal, in `serve` below: the credentials (20) and the TLS configurations (21); the fallible socket
 //!    setup, the I04 listener and the Linux `Os` with the enrolled writer executable (24, HE-003A2), before anything
 //!    durable is written; the observation's two kernel roots (26, HE-003A3); the file stores with the
-//!    generation binding (22) and the one PolicyGate on them, created on a fresh journal or reopened deny-first (23),
-//!    with the Linux kernel observer attached (HE-003A3); the socket-free composition; the substrate (25) and its loop
-//!    (30-35).
+//!    generation binding (22) and the one PolicyGate on them, created on a fresh journal or reopened deny-first (23;
+//!    27 when a journal record does not fit the signed configuration, HE-003A4), with the Linux kernel observer
+//!    attached (HE-003A3); the socket-free composition; the substrate (25) and its loop (30-35).
 //!
 //! `tools/gate.py` holds this file to the seal-order grammar (between the stages only the configuration's two calls,
 //! the exits and their patterns), the socket and thread name refusals before stage 2, and the linked crates' rules.
@@ -113,7 +113,7 @@ fn serve(sealed: &Sealed, config: GateConfig) -> u8 {
                 drop(restart);
                 gate
             }
-            Err(_) => return status::GATE,
+            Err(error) => return status::gate_open(&error),
         }
     };
     // HE-003A3: the gate observes the BIND's worker through the Linux kernel reads (every BIND refused without it).

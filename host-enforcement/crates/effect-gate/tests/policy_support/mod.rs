@@ -58,6 +58,7 @@ pub fn upstream_outcome(upstream: &Value) -> UpstreamOutcome {
 pub fn replay_i07(config_value: &Value, kinds_value: &Value, events: &[Value], mode: Mode, context: &str) -> PolicyReplay {
     let (converted, kernel) =
         effect_gate::fake_kernel::convert_v3_config(config_value).unwrap_or_else(|error| panic!("{context}: not v3: {error}"));
+    let converted = effect_gate::fake_kernel::convert_v4_config(&converted).expect("v5's conversion");
     let mut gate =
         PolicyGate::new(&converted, kinds_value).unwrap_or_else(|error| panic!("{context}: configuration refused: {error:?}"));
     gate = gate.with_observer(Box::new(effect_gate::KernelObserver::new(kernel)));

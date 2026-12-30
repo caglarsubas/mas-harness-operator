@@ -1,9 +1,12 @@
 //! The gate binary's exit statuses (HE-003D DESIGN sections 3.5 and 4, obligation O7): one distinct, non-zero status
 //! per failure point: each seal step (stage 1 in 40-59, stage 2 in 60-79), each configuration stage (11-13), each
-//! setup stage (20-26) and each loop exit (30-35); 2 is the non-Linux build's stub. Portable and host-tested; the
+//! setup stage (20-27) and each loop exit (30-35); 2 is the non-Linux build's stub. Portable and host-tested; the
 //! loop has no normal end, so no status is 0. MODEL_DEFINED.md lists the table (R71). HE-003A3 (DESIGN section 5,
 //! Q-A3-6 (a)) adds 26, the observation's two kernel roots, opened after the socket setup and before the stores.
+//! HE-003A4 (I05 v5, README section 5.1) adds 27, a restart whose journal does not fit the signed configuration.
 
+use crate::gate::GateError;
+use crate::policy_gate::PolicyGateError;
 use crate::seal::{SealError, SealStep, Stage};
 use crate::substrate::LoopExit;
 
@@ -22,7 +25,7 @@ pub const CREDENTIALS: u8 = 20;
 pub const TLS_SETUP: u8 = 21;
 /// `FileStores::open_bound`, the generation binding included.
 pub const STORES: u8 = 22;
-/// `PolicyGate::create` or `PolicyGate::open`.
+/// `PolicyGate::create` or `PolicyGate::open`, except for [`JOURNAL_MISFIT`].
 pub const GATE: u8 = 23;
 /// The socket setup: the I04 listener and the Linux `Os` (poller and the two channel listeners).
 pub const SOCKETS: u8 = 24;
@@ -30,6 +33,8 @@ pub const SOCKETS: u8 = 24;
 pub const SUBSTRATE: u8 = 25;
 /// `KernelRoots::open_after_seal`: the cgroup2 mount's or the proc filesystem's root handle (HE-003A3).
 pub const OBSERVER_ROOTS: u8 = 26;
+/// `PolicyGate::open`: a journal record does not fit the signed configuration (I05 v5; HE-003A4).
+pub const JOURNAL_MISFIT: u8 = 27;
 /// The loop's exits, one per `LoopExit` variant.
 pub const LOOP_MODEL_PRECONDITION: u8 = 30;
 pub const LOOP_UNEXPECTED_OUTPUT: u8 = 31;
@@ -77,6 +82,14 @@ pub fn seal_step(step: SealStep) -> u8 {
     }
 }
 
+/// The status of a restart that `PolicyGate::open` refused.
+pub fn gate_open(error: &PolicyGateError) -> u8 {
+    match error {
+        PolicyGateError::Gate(GateError::JournalMisfit) => JOURNAL_MISFIT,
+        _ => GATE,
+    }
+}
+
 /// The status of a loop exit (DESIGN section 4 step 7).
 pub fn loop_exit(exit: &LoopExit) -> u8 {
     match exit {
@@ -90,6 +103,6 @@ pub fn loop_exit(exit: &LoopExit) -> u8 {
 }
 
 /// The configuration and setup statuses, in table order (`main` reaches the socket setup, 24, and the observation's
-/// roots, 26, before the stores, 22, and the gate, 23).
-pub const STAGES: [u8; 11] = [NOT_LINUX, CONFIG_READ, CONFIG_SIGNATURE, CONFIG_CHECK, CREDENTIALS, TLS_SETUP, STORES, GATE,
-                              SOCKETS, SUBSTRATE, OBSERVER_ROOTS];
+/// roots, 26, before the stores, 22, and the gate, 23 or 27).
+pub const STAGES: [u8; 12] = [NOT_LINUX, CONFIG_READ, CONFIG_SIGNATURE, CONFIG_CHECK, CREDENTIALS, TLS_SETUP, STORES, GATE,
+                              SOCKETS, SUBSTRATE, OBSERVER_ROOTS, JOURNAL_MISFIT];
